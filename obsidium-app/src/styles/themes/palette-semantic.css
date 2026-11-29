@@ -33,7 +33,7 @@
   --q-sidebar-item-hover-bg: var(--q-bg-surface-hover);
   --q-sidebar-item-active-bg: var(--q-bg-surface-active);
   --q-tabs-bg: var(--q-bg-surface);
-  --q-tab-bg-active: var(--q-bg-surface-raised);
+  --q-tab-bg-active: var(--q-editor-bg);
   --q-tab-bg-hover: var(--q-bg-surface-hover);
   --q-tab-text: var(--q-text-primary);
   --q-tab-text-active: var(--q-text-primary);

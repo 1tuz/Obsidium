@@ -129,4 +129,25 @@ describe('SidebarRail', () => {
     expect(onSelect).not.toHaveBeenCalled();
     act(() => rail.unmount());
   });
+
+  it.each([
+    { platform: 'MacIntel', host: '.q-sidebar-rail-tools' },
+    { platform: 'Win32', host: '.q-sidebar-rail-header' },
+  ])('keeps the sidebar toggle out of the traffic-light area on $platform', ({ platform, host }) => {
+    const platformSpy = vi.spyOn(navigator, 'platform', 'get').mockReturnValue(platform);
+    const userAgentSpy = vi.spyOn(navigator, 'userAgent', 'get').mockReturnValue('');
+    const rail = mountDom(
+      <SidebarRail isSidebarOpen onToggleSidebar={() => {}} sections={['home']} activeSection={null} onSelect={() => {}} />,
+    );
+
+    const toggle = buttonFor(rail.container, 'home')?.parentElement?.querySelector(
+      `[aria-label="${t('rail.hideSidebar')}"]`,
+    );
+    expect(toggle?.closest(host)).not.toBeNull();
+    expect(rail.container.querySelectorAll(`[aria-label="${t('rail.hideSidebar')}"]`)).toHaveLength(1);
+
+    act(() => rail.unmount());
+    platformSpy.mockRestore();
+    userAgentSpy.mockRestore();
+  });
 });

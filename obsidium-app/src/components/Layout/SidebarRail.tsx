@@ -2,6 +2,7 @@ import type { IconId } from '../Common/iconCatalog';
 import { Icon } from '../Common/Icon';
 import { IconButton } from '../Common/IconButton';
 import { t } from '../../i18n';
+import { isMacOs } from '../../modules/platform';
 import './SidebarRail.css';
 
 export type RailSectionId = 'home' | 'files' | 'boards' | 'calendar' | 'canvas' | 'graph';
@@ -32,21 +33,25 @@ export function SidebarRail({
   onSelect,
   onOpenSettings,
 }: SidebarRailProps) {
+  const macOs = isMacOs();
+  const toggle = onToggleSidebar && (
+    <IconButton
+      label={isSidebarOpen ? t('rail.hideSidebar') : t('rail.showSidebar')}
+      size="medium"
+      aria-expanded={isSidebarOpen}
+      onClick={onToggleSidebar}
+    >
+      <Icon icon="panel-left" />
+    </IconButton>
+  );
+
   return (
     <aside className="q-sidebar-rail" aria-label={t('rail.toolbar')}>
       <div className="q-panel-header q-sidebar-rail-header" data-tauri-drag-region>
-        {onToggleSidebar && (
-          <IconButton
-            label={isSidebarOpen ? t('rail.hideSidebar') : t('rail.showSidebar')}
-            size="medium"
-            aria-expanded={isSidebarOpen}
-            onClick={onToggleSidebar}
-          >
-            <Icon icon="panel-left" />
-          </IconButton>
-        )}
+        {!macOs && toggle}
       </div>
       <div className="q-sidebar-rail-tools">
+        {macOs && toggle}
         {sections.map((id) => {
           const control = SECTION_CONTROLS[id];
           return (

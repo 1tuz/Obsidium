@@ -2,6 +2,7 @@ use super::attachments::MEDIA_EXTENSIONS;
 use super::error::FileCommandError;
 use super::models::{FileItem, FileItemType};
 use crate::search::paths::{is_markdown, strip_root};
+use crate::text::collate;
 use std::fs;
 use std::path::Path;
 
@@ -107,7 +108,7 @@ pub fn read_directory_impl(path: &Path) -> Result<Vec<FileItem>, FileCommandErro
     items.sort_by_cached_key(|item| {
         (
             item.item_type == FileItemType::File,
-            item.name.to_lowercase(),
+            collate::key(&item.name),
         )
     });
 
@@ -151,7 +152,7 @@ pub fn list_vault_snippets_impl(workspace: &Path) -> Result<Vec<FileItem>, FileC
             item_type: FileItemType::File,
         });
     }
-    snippets.sort_by_cached_key(|item| item.name.to_lowercase());
+    snippets.sort_by_cached_key(|item| collate::key(&item.name));
     Ok(snippets)
 }
 

@@ -116,7 +116,8 @@
     "newTab": "New tab",
     "renameAria": "New note name",
     "closeNamed": "Close the {{title}} tab",
-    "actions": "Note actions"
+    "actions": "Note actions",
+    "openTabs": "Open tabs"
   },
   "search": {
     "noResults": "Nothing found",

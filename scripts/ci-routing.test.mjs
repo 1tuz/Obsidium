@@ -354,6 +354,18 @@ test('the strict YAML parser rejects duplicate keys in filters and workflows', (
   }
 });
 
+test('upstream conflicts stay visible when GitHub Issues cannot record the manual port', () => {
+  const sync = readFileSync(join(REPO, '.github/workflows/sync-upstream.yml'), 'utf8');
+  const conflict = sync.match(/title='Upstream core sync needs a manual port'[\s\S]*?exit 0/u);
+  assert.ok(conflict, 'upstream conflict reporting branch is missing');
+  assert.match(conflict[0], /cat issue\.md[\s\S]*>> "\$GITHUB_STEP_SUMMARY"/u);
+  assert.match(conflict[0], /if ! issue_number="\$\(gh issue list/u);
+  assert.match(conflict[0], /Unable to check for an existing tracking issue[\s\S]*?exit 1/u);
+  assert.match(conflict[0], /if ! gh issue comment[\s\S]*?exit 1/u);
+  assert.match(conflict[0], /if ! gh issue create[\s\S]*?GitHub Issues may be disabled or unavailable[\s\S]*?exit 1/u);
+  assert.match(conflict[0], /manual port; details are in the tracking issue and step summary/u);
+});
+
 test('editing the routing helper re-runs the workflow checks', () => {
   const filters = readFileSync(join(REPO, '.github/filters.yml'), 'utf8');
   const block = filters.match(/workflow:\n((?:\s+- '[^']+'\n)+)/u);

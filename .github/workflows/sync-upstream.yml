@@ -99,13 +99,26 @@ jobs:
               echo '~~~'
             } > issue.md
             title='Upstream core sync needs a manual port'
-            issue_number="$(gh issue list --repo "$GITHUB_REPOSITORY" --state open --search "in:title $title" --json number --jq '.[0].number // empty')"
-            if [[ -n "$issue_number" ]]; then
-              gh issue comment "$issue_number" --repo "$GITHUB_REPOSITORY" --body-file issue.md
-            else
-              gh issue create --repo "$GITHUB_REPOSITORY" --title "$title" --body-file issue.md
+            {
+              echo '## Manual upstream port required'
+              cat issue.md
+            } >> "$GITHUB_STEP_SUMMARY"
+            if ! issue_number="$(gh issue list --repo "$GITHUB_REPOSITORY" --state open --search "in:title $title" --json number --jq '.[0].number // empty')"; then
+              echo '::error title=Manual upstream port required::Unable to check for an existing tracking issue. Review the step summary and port the upstream changes manually.'
+              exit 1
             fi
-            echo 'Upstream core changes conflict with the fork layout; reported instead of pushing.'
+            if [[ -n "$issue_number" ]]; then
+              if ! gh issue comment "$issue_number" --repo "$GITHUB_REPOSITORY" --body-file issue.md; then
+                echo '::error title=Manual upstream port required::Unable to update the tracking issue. Review the step summary and port the upstream changes manually.'
+                exit 1
+              fi
+            else
+              if ! gh issue create --repo "$GITHUB_REPOSITORY" --title "$title" --body-file issue.md; then
+                echo '::error title=Manual upstream port required::GitHub Issues may be disabled or unavailable. Review the step summary and port the upstream changes manually.'
+                exit 1
+              fi
+            fi
+            echo 'Upstream core changes conflict with the fork layout and need a manual port; details are in the tracking issue and step summary.'
             exit 0
           fi
           git checkout -- apply.log 2>/dev/null || rm -f apply.log

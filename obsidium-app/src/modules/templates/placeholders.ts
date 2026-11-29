@@ -19,6 +19,7 @@ function partsOf(moment: Date): Parts {
     M: String(moment.getMonth() + 1),
     DDDD: moment.toLocaleDateString('ru-RU', { weekday: 'long' }),
     DDD: moment.toLocaleDateString('ru-RU', { weekday: 'short' }),
+    Do: `${moment.getDate()}-го`,
     DD: pad(moment.getDate(), 2),
     D: String(moment.getDate()),
     HH: pad(moment.getHours(), 2),

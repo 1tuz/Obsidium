@@ -180,7 +180,13 @@ fn command_error_has_a_stable_serialized_code() {
 fn workspace_filters_and_sorts_entries() {
     let directory = tempfile::tempdir().expect("temp directory");
     fs::create_dir(directory.path().join("Folder")).expect("folder fixture");
+    fs::create_dir(directory.path().join("Ёлка")).expect("cyrillic folder fixture");
+    fs::write(directory.path().join("Арбуз.md"), "").expect("cyrillic fixture");
     fs::write(directory.path().join("Beta.md"), "").expect("beta fixture");
+    fs::write(directory.path().join("Ель.md"), "").expect("cyrillic fixture");
+    fs::write(directory.path().join("елка.md"), "").expect("cyrillic fixture");
+    fs::write(directory.path().join("ёлка.md"), "").expect("cyrillic ё fixture");
+    fs::write(directory.path().join("Жук.md"), "").expect("cyrillic fixture");
     fs::write(directory.path().join("alpha.md"), "").expect("alpha fixture");
     fs::write(directory.path().join("Gamma.MD"), "").expect("gamma fixture");
     fs::write(directory.path().join("Projects.base"), "views: []").expect("base fixture");
@@ -197,6 +203,7 @@ fn workspace_filters_and_sorts_entries() {
         names,
         vec![
             "Folder",
+            "Ёлка",
             "alpha",
             "Beta",
             "doc.pdf",
@@ -204,11 +211,17 @@ fn workspace_filters_and_sorts_entries() {
             "notes.txt",
             "novel.epub",
             "photo.png",
-            "Projects.base"
+            "Projects.base",
+            "Арбуз",
+            "елка",
+            "ёлка",
+            "Ель",
+            "Жук"
         ]
     );
     assert_eq!(items[0].item_type, FileItemType::Folder);
-    assert_eq!(items[1].item_type, FileItemType::File);
+    assert_eq!(items[1].item_type, FileItemType::Folder);
+    assert_eq!(items[2].item_type, FileItemType::File);
 }
 
 #[test]
@@ -218,6 +231,9 @@ fn vault_snippets_list_only_css_files_inside_the_vault() {
     fs::create_dir_all(&snippets).expect("snippets folder");
     fs::write(snippets.join("zebra.css"), "body {}").expect("css fixture");
     fs::write(snippets.join("Alpha.CSS"), "body {}").expect("css fixture");
+    fs::write(snippets.join("Ёлка.css"), "body {}").expect("cyrillic fixture");
+    fs::write(snippets.join("Ель.css"), "body {}").expect("cyrillic fixture");
+    fs::write(snippets.join("елка.css"), "body {}").expect("cyrillic fixture");
     fs::write(snippets.join("ignored.js"), "").expect("non-css fixture");
 
     let found = list_vault_snippets_impl(directory.path()).expect("list snippets");
@@ -227,7 +243,7 @@ fn vault_snippets_list_only_css_files_inside_the_vault() {
             .iter()
             .map(|item| item.name.as_str())
             .collect::<Vec<_>>(),
-        vec!["Alpha.CSS", "zebra.css"]
+        vec!["Alpha.CSS", "zebra.css", "елка.css", "Ёлка.css", "Ель.css"]
     );
 }
 

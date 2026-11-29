@@ -28,7 +28,7 @@ interface TitlebarTabProps {
   onClose?: (path: string) => void;
 }
 
-function getTitle(path: string) {
+export function getTabTitle(path: string) {
   if (path === GRAPH_TAB_PATH) return t('tabs.graph');
   if (isEmptyTabPath(path)) return t('tabs.newTab');
   if (/^https?:\/\//i.test(path)) return new URL(path).hostname;
@@ -44,7 +44,7 @@ export const TitlebarTab = memo(function TitlebarTab({
   onSelect,
   onClose,
 }: TitlebarTabProps) {
-  const title = getTitle(path);
+  const title = getTabTitle(path);
   const canFileActions = Boolean(actions) && (isMarkdownPath(path) || isBasePath(path));
   const menu = useContextMenu();
 
