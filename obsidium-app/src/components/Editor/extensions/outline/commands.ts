@@ -2,7 +2,7 @@ import { indentLess, indentMore } from '@codemirror/commands';
 import { insertNewlineContinueMarkup } from '@codemirror/lang-markdown';
 import { syntaxTree } from '@codemirror/language';
 import { EditorSelection, Prec, type EditorState, type StateCommand } from '@codemirror/state';
-import { keymap, type KeyBinding } from '@codemirror/view';
+import { keymap, type EditorView, type KeyBinding } from '@codemirror/view';
 import { codeMirrorKey, SHORTCUTS } from '../../../../config/shortcuts';
 import {
     continuationIndent,
@@ -111,10 +111,12 @@ export const breakOutlineLine: StateCommand = ({ state, dispatch }) => {
     return true;
 };
 
+export function continueMarkdownLine(view: EditorView): boolean {
+    return continueOutlineItem(view) || exitEmptyBlockquote(view) || insertNewlineContinueMarkup(view);
+}
+
 export const outlineKeyBindings: readonly KeyBinding[] = [
-    { key: 'Enter', run: continueOutlineItem },
-    { key: 'Enter', run: exitEmptyBlockquote },
-    { key: 'Enter', run: insertNewlineContinueMarkup },
+    { key: 'Enter', run: continueMarkdownLine },
     { key: codeMirrorKey(SHORTCUTS.LINE_BREAK), run: breakOutlineLine },
     { key: codeMirrorKey(SHORTCUTS.INDENT), run: indentMore },
     { key: codeMirrorKey(SHORTCUTS.OUTDENT), run: indentLess },

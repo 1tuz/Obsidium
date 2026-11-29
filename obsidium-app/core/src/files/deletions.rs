@@ -1,6 +1,7 @@
 use super::error::FileCommandError;
 use super::trash::{existing_trash_path, original_path, trashed_notes};
 use crate::search::paths::slash_path;
+use crate::text::collate;
 use serde::Serialize;
 use std::collections::HashMap;
 use std::fs;
@@ -28,6 +29,18 @@ struct Deletion {
     files: usize,
 }
 
+fn sort_deletions(deletions: &mut [(u128, Deletion)]) {
+    deletions.sort_by(|(left_at, left), (right_at, right)| {
+        right_at
+            .cmp(left_at)
+            .then_with(|| {
+                collate::key(&left.root.to_string_lossy())
+                    .cmp(&collate::key(&right.root.to_string_lossy()))
+            })
+            .then_with(|| left.root.cmp(&right.root))
+    });
+}
+
 pub fn deletion_page_impl(
     workspace: &Path,
     offset: usize,
@@ -40,11 +53,7 @@ pub fn deletion_page_impl(
         });
     };
     let mut deletions = deletions(&trash);
-    deletions.sort_by(|(left_at, left), (right_at, right)| {
-        right_at
-            .cmp(left_at)
-            .then_with(|| left.root.cmp(&right.root))
-    });
+    sort_deletions(&mut deletions);
     Ok(DeletionPage {
         total: deletions.len(),
         deletions: deletions
@@ -116,7 +125,7 @@ fn deleted_at_nanos(metadata: &fs::Metadata) -> u128 {
 
 #[cfg(test)]
 mod tests {
-    use super::{deletion_files, deletion_page_impl};
+    use super::{deletion_files, deletion_page_impl, sort_deletions, Deletion};
     use crate::files::trash::move_to_trash_impl;
     use std::fs;
 
@@ -160,5 +169,38 @@ mod tests {
         assert_eq!(page.total, 2, "слияние с корзиной не склеивает удаления");
         assert_eq!(page.deletions[0].files, 2);
         assert_eq!(page.deletions[1].original, "Архив/Раньше.md");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn non_utf8_deletion_paths_use_raw_path_order_after_lossy_name_ties() {
+        use std::ffi::OsString;
+        use std::os::unix::ffi::OsStringExt;
+        use std::path::PathBuf;
+
+        let earlier = PathBuf::from(OsString::from_vec(b"/trash/\xfe".to_vec()));
+        let later = PathBuf::from(OsString::from_vec(b"/trash/\xff".to_vec()));
+        assert_eq!(earlier.to_string_lossy(), later.to_string_lossy());
+        let mut deletions = vec![
+            (
+                1,
+                Deletion {
+                    root: later.clone(),
+                    files: 1,
+                },
+            ),
+            (
+                1,
+                Deletion {
+                    root: earlier.clone(),
+                    files: 1,
+                },
+            ),
+        ];
+
+        sort_deletions(&mut deletions);
+
+        assert_eq!(deletions[0].1.root, earlier);
+        assert_eq!(deletions[1].1.root, later);
     }
 }

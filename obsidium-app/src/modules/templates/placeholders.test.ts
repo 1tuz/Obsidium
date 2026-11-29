@@ -17,6 +17,10 @@ describe('formatMoment', () => {
     expect(formatMoment('YY-MM-DD HH:mm:ss', MOMENT)).toBe('24-10-07 17:17:05');
   });
 
+  it('formats the day of the month as a Russian ordinal', () => {
+    expect(formatMoment('Do', MOMENT)).toBe('7-го');
+  });
+
   it('passes anything it does not know straight through', () => {
     expect(formatMoment('DDMM', MOMENT)).toBe('0710');
     expect(formatMoment('неделя DD', MOMENT)).toBe('неделя 07');

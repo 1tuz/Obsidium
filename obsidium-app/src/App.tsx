@@ -821,11 +821,17 @@ export default function App() {
     openWorkspace: (path) => { void openWorkspace(path); },
   });
 
+  const visiblePaneLayout = panesEnabled
+    ? layout
+    : paneLeaves(layout).find((pane) => pane.paneId === activePaneId) ?? paneLeaves(layout)[0];
+  const leadingPaneId = paneLeaves(visiblePaneLayout)[0]?.paneId;
+
   const renderPane = (paneId: string) => {
     const pane = paneLeaves(layout).find((item) => item.paneId === paneId);
     if (!pane) return null;
     const paneTabs = tabs.filter((tab) => tab.paneId === paneId);
     const paneActiveTab = paneTabs.find((tab) => tab.tabId === pane.activeTabId) ?? paneTabs[0] ?? null;
+    const trafficLightsAhead = isMacOs() && !leftSidebarVisible && paneId === leadingPaneId;
     const graphTab = paneTabs.find((tab) => tab.kind === 'graph') ?? null;
     const graphActive = graphTab?.tabId === paneActiveTab?.tabId;
     const activeBasePath = paneActiveTab?.kind === 'document' && !paneActiveTab.textMode
@@ -849,11 +855,13 @@ export default function App() {
         <Titlebar
           paneId={paneId}
           tabItems={paneTabs.map(({ tabId, path }) => ({ tabId, path }))}
+          activeTabId={paneActiveTab?.tabId ?? null}
           activeFile={paneActiveTab?.path ?? null}
           onReorder={(from, to) => reorderTabs(from, to, paneId)}
           onMoveTab={moveTab}
           renamingPath={tabFileOps.renamingPath}
           tabActions={tabActions}
+          leadingInset={trafficLightsAhead}
           onSelect={(path, tabId) => {
             if (!tabId) return;
             const tab = paneTabs.find((item) => item.tabId === tabId);
@@ -1009,10 +1017,6 @@ export default function App() {
       </div>
     );
   };
-
-  const visiblePaneLayout = panesEnabled
-    ? layout
-    : paneLeaves(layout).find((pane) => pane.paneId === activePaneId) ?? paneLeaves(layout)[0];
 
   return (
     <div className="q-app-shell" key={resolveLocale(config?.ui.language)}>

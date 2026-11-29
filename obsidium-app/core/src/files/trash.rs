@@ -4,6 +4,7 @@ use super::relocate::{
 };
 use crate::history::OBSIDIUM_FOLDER;
 use crate::search::paths::{canonical_path, slash_path, strip_root};
+use crate::text::collate;
 use serde::Serialize;
 use std::fs;
 use std::path::{Component, Path, PathBuf};
@@ -118,7 +119,7 @@ pub fn list_trash_impl(workspace: &Path) -> Result<Vec<TrashedFile>, FileCommand
         right
             .deleted_at_ms
             .cmp(&left.deleted_at_ms)
-            .then_with(|| left.original.cmp(&right.original))
+            .then_with(|| collate::key(&left.original).cmp(&collate::key(&right.original)))
     });
     Ok(files)
 }

@@ -10,6 +10,7 @@ use crate::files::document::{ensure_directory_impl, read_file_snapshot_impl, rea
 use crate::files::gate;
 use crate::history::Source;
 use crate::search::headings::{self, Heading};
+use crate::text::collate;
 use serde_json::{json, Value};
 use std::path::{Path, PathBuf};
 
@@ -744,7 +745,7 @@ fn list_notes(core: &Core, arguments: &Value) -> Result<Value, String> {
                 .is_none_or(|needle| Vault::title(path).to_lowercase().contains(needle))
         })
         .collect::<Vec<_>>();
-    paths.sort();
+    paths.sort_by_cached_key(|path| collate::key(&vault.relative(path)));
     let total = paths.len();
     let notes = if by_links {
         let counts = core
@@ -785,7 +786,7 @@ fn list_folders(core: &Core, arguments: &Value) -> Result<Value, String> {
         .filter(|entry| entry.file_type().is_dir() && entry.depth() > 0)
         .map(|entry| vault.relative(entry.path()))
         .collect::<Vec<_>>();
-    folders.sort();
+    folders.sort_by_cached_key(|folder| collate::key(folder));
     Ok(json!({ "root": vault.root.to_string_lossy(), "folders": folders }))
 }
 
