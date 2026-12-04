@@ -31,8 +31,22 @@ assert.match(window.document.querySelector('.plain-file').textContent, /# this i
 const choices = [...window.document.querySelectorAll('#palette option')];
 const paletteCss = await readFile('../../obsidium-app/src/styles/themes/palettes.css', 'utf8');
 assert.ok(choices.length > 0);
-for (const choice of choices) for (const mode of ['light', 'dark']) for (const token of ['background', 'text', 'accent']) {
-  assert.ok(paletteCss.includes(`--q-palette-${choice.value}-${mode}-${token}:`));
+const color = (id, mode, token) => {
+  const match = paletteCss.match(new RegExp(`--q-palette-${id}-${mode}-${token}:\\s*(#[0-9a-f]{6});`, 'i'));
+  assert.ok(match, `${id} ${mode} ${token}`);
+  return match[1];
+};
+const luminance = (hex) => {
+  const channels = [1, 3, 5].map((index) => parseInt(hex.slice(index, index + 2), 16) / 255)
+    .map((value) => value <= .04045 ? value / 12.92 : ((value + .055) / 1.055) ** 2.4);
+  return channels[0] * .2126 + channels[1] * .7152 + channels[2] * .0722;
+};
+for (const choice of choices) for (const mode of ['light', 'dark']) {
+  const background = luminance(color(choice.value, mode, 'background'));
+  const text = luminance(color(choice.value, mode, 'text'));
+  color(choice.value, mode, 'accent');
+  const contrast = (Math.max(background, text) + .05) / (Math.min(background, text) + .05);
+  assert.ok(contrast >= 4.5, `${choice.value} ${mode}: ${contrast}`);
 }
 const palette = window.document.querySelector('#palette');
 palette.value = 'dracula';
