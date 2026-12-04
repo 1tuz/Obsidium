@@ -10,6 +10,7 @@ import android.graphics.Color;
 import android.graphics.Matrix;
 import android.graphics.Paint;
 import android.graphics.pdf.PdfRenderer;
+import android.graphics.drawable.BitmapDrawable;
 import android.net.Uri;
 import android.os.Bundle;
 import android.os.Handler;
@@ -20,10 +21,12 @@ import android.view.Gravity;
 import android.view.MotionEvent;
 import android.view.View;
 import android.view.ViewGroup;
-import android.widget.Button;
+import android.widget.AbsListView;
+import android.widget.BaseAdapter;
+import android.widget.FrameLayout;
 import android.widget.ImageView;
 import android.widget.LinearLayout;
-import android.widget.ScrollView;
+import android.widget.ListView;
 import android.widget.SeekBar;
 import android.widget.TextView;
 import java.io.BufferedReader;
@@ -31,33 +34,46 @@ import java.io.IOException;
 import java.io.InputStream;
 import java.io.InputStreamReader;
 import java.nio.charset.StandardCharsets;
+import java.util.ArrayList;
+import java.util.HashSet;
+import java.util.Iterator;
+import java.util.LinkedHashMap;
+import java.util.Set;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
 public final class PdfActivity extends Activity {
-    private static final String PAGE_STATE = "page";
-    private static final long MAX_BITMAP_PIXELS = 6_000_000L;
+    private static final String POSITION_STATE = "position";
+    private static final long MAX_BITMAP_PIXELS = 1_500_000L;
+    private static final long MAX_CACHE_PIXELS = 8_000_000L;
+    private static final int SLIDER_STEPS_PER_PAGE = 1000;
     private static final Pattern PALETTE_ID_PATTERN = Pattern.compile("[a-z0-9]+(?:-[a-z0-9]+)*");
     private static final Pattern COLOR_PATTERN = Pattern.compile("#[0-9a-fA-F]{6}");
     private final ExecutorService rendererExecutor = Executors.newSingleThreadExecutor();
     private final Handler mainHandler = new Handler(Looper.getMainLooper());
+    private final LinkedHashMap<Integer, Bitmap> pageCache = new LinkedHashMap<>(8, 0.75f, true);
+    private final ArrayList<Bitmap> deferredRecycle = new ArrayList<>();
+    private final Set<Integer> renderingPages = new HashSet<>();
     private ParcelFileDescriptor descriptor;
     private PdfRenderer renderer;
-    private Bitmap bitmap;
-    private ImageView image;
-    private TextView pageLabel;
-    private SeekBar pageSlider;
-    private SeekBar.OnSeekBarChangeListener pageChangeListener;
-    private Button previousButton;
-    private Button nextButton;
-    private int pageIndex;
+    private ListView pageList;
+    private PageAdapter pageAdapter;
+    private VerticalSeekBar pageSlider;
+    private int[] pageWidths;
+    private int[] pageHeights;
     private int paletteBackground;
     private int paletteText;
     private int paletteAccent;
+    private long cachePixels;
+    private float bookPosition;
+    private float pendingBookPosition;
+    private int sliderMax;
     private volatile int renderGeneration;
     private volatile boolean destroyed;
+    private boolean movingSlider;
+    private SeekBar.OnSeekBarChangeListener pageSliderListener;
 
     @Override public void onCreate(Bundle state) {
         boolean darkTheme = resolveDarkTheme();
@@ -82,9 +98,27 @@ public final class PdfActivity extends Activity {
             renderer = new PdfRenderer(descriptor);
             int pageCount = renderer.getPageCount();
             if (pageCount == 0) throw new IOException("PDF не содержит страниц");
-            pageIndex = state == null ? 0 : Math.max(0, Math.min(state.getInt(PAGE_STATE, 0), pageCount - 1));
-            configureNavigation(pageCount);
-            requestPage(pageIndex);
+            pageWidths = new int[pageCount];
+            pageHeights = new int[pageCount];
+            sliderMax = (int) Math.min(1_000_000L, Math.max(1L, (long) pageCount * SLIDER_STEPS_PER_PAGE));
+            bookPosition = state == null ? 0f : Math.max(0f, Math.min(state.getFloat(POSITION_STATE, 0f), pageCount));
+            pendingBookPosition = bookPosition;
+            pageAdapter = new PageAdapter(pageCount);
+            pageList.setAdapter(pageAdapter);
+            pageSlider.setMax(sliderMax);
+            updateSlider(bookPosition);
+            pageSlider.setContentDescription(pageDescription(bookPosition));
+            if (state != null) {
+                float restored = bookPosition;
+                movingSlider = true;
+                pageList.post(() -> {
+                    if (destroyed) return;
+                    int page = Math.min(pageCount - 1, (int) restored);
+                    float fraction = Math.min(1f, restored - page);
+                    pageList.setSelectionFromTop(page, -Math.round(fraction * pageHeight(page, pageList.getWidth())));
+                    movingSlider = false;
+                });
+            }
         } catch (Exception error) {
             showError("Не удалось открыть PDF: " + error.getMessage());
             closeDocument();
@@ -129,8 +163,7 @@ public final class PdfActivity extends Activity {
 
     private Integer paletteColor(CharSequence css, String palette, String mode, String token) {
         String property = "--q-palette-" + palette + "-" + mode + "-" + token;
-        Pattern pattern = Pattern.compile(Pattern.quote(property) + "\\s*:\\s*(#[0-9a-fA-F]{6})\\s*;");
-        Matcher matcher = pattern.matcher(css);
+        Matcher matcher = Pattern.compile(Pattern.quote(property) + "\\s*:\\s*(#[0-9a-fA-F]{6})\\s*;").matcher(css);
         if (!matcher.find() || !COLOR_PATTERN.matcher(matcher.group(1)).matches()) return null;
         return Color.parseColor(matcher.group(1));
     }
@@ -163,140 +196,270 @@ public final class PdfActivity extends Activity {
                 insets.getSystemWindowInsetRight(), insets.getSystemWindowInsetBottom());
             return insets.consumeSystemWindowInsets();
         });
-        LinearLayout toolbar = new LinearLayout(this);
-        toolbar.setGravity(Gravity.CENTER_VERTICAL);
-        toolbar.setPadding(dp(12), dp(8), dp(12), dp(8));
-        previousButton = new Button(this);
-        previousButton.setText("Назад");
-        previousButton.setTextColor(paletteText);
-        previousButton.setBackgroundTintList(ColorStateList.valueOf(paletteBackground));
-        previousButton.setOnClickListener(view -> movePage(-1));
-        pageLabel = new TextView(this);
-        pageLabel.setGravity(Gravity.CENTER);
-        pageLabel.setTextColor(paletteText);
-        toolbar.addView(previousButton, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
-        toolbar.addView(pageLabel, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
-        nextButton = new Button(this);
-        nextButton.setText("Вперёд");
-        nextButton.setTextColor(paletteText);
-        nextButton.setBackgroundTintList(ColorStateList.valueOf(paletteBackground));
-        nextButton.setOnClickListener(view -> movePage(1));
-        toolbar.addView(nextButton, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
+        FrameLayout pageContainer = new FrameLayout(this);
+        pageList = new ListView(this);
+        pageList.setBackgroundColor(paletteBackground);
+        pageList.setDivider(null);
+        pageList.setSelector(android.R.color.transparent);
+        pageList.setVerticalScrollBarEnabled(false);
+        pageList.setCacheColorHint(paletteBackground);
+        pageList.setScrollingCacheEnabled(true);
+        pageList.setOnScrollListener(new AbsListView.OnScrollListener() {
+            @Override public void onScrollStateChanged(AbsListView view, int scrollState) {
+                recycleDetachedBitmaps();
+            }
+            @Override public void onScroll(AbsListView view, int firstVisibleItem, int visibleItemCount, int totalItemCount) {
+                if (movingSlider || totalItemCount == 0) return;
+                View first = pageList.getChildAt(0);
+                float fraction = first == null || first.getHeight() == 0
+                    ? 0f
+                    : Math.max(0f, Math.min(1f, (float) -first.getTop() / first.getHeight()));
+                View last = pageList.getChildAt(pageList.getChildCount() - 1);
+                boolean atEnd = firstVisibleItem + visibleItemCount >= totalItemCount
+                    && last != null && last.getBottom() <= pageList.getHeight() - pageList.getPaddingBottom();
+                bookPosition = atEnd ? totalItemCount : Math.min(totalItemCount, firstVisibleItem + fraction);
+                updateSlider(bookPosition);
+                pageSlider.setContentDescription(pageDescription(bookPosition));
+            }
+        });
+        pageContainer.addView(pageList, new FrameLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
         pageSlider = new VerticalSeekBar();
-        pageSlider.setPadding(0, dp(12), 0, dp(12));
+        pageSlider.setPadding(0, dp(16), 0, dp(16));
         pageSlider.setProgressTintList(ColorStateList.valueOf(paletteAccent));
         pageSlider.setThumbTintList(ColorStateList.valueOf(paletteAccent));
         pageSlider.setProgressBackgroundTintList(ColorStateList.valueOf(paletteText));
-        ScrollView scroll = new ScrollView(this);
-        image = new ImageView(this);
-        image.setAdjustViewBounds(true);
-        image.setScaleType(ImageView.ScaleType.FIT_CENTER);
-        scroll.addView(image, new ScrollView.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
-        LinearLayout pageArea = new LinearLayout(this);
-        pageArea.setOrientation(LinearLayout.HORIZONTAL);
-        pageArea.addView(scroll, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 1));
-        pageArea.addView(pageSlider, new LinearLayout.LayoutParams(dp(64), ViewGroup.LayoutParams.MATCH_PARENT));
-        root.addView(toolbar, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
-        root.addView(pageArea, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1));
+        pageSlider.setBackgroundColor(Color.TRANSPARENT);
+        pageSliderListener = new SeekBar.OnSeekBarChangeListener() {
+            @Override public void onProgressChanged(SeekBar seekBar, int progress, boolean fromUser) {
+                if (!fromUser || pageWidths == null) return;
+                pendingBookPosition = (sliderMax - progress) / (float) sliderMax * pageWidths.length;
+                pageSlider.setContentDescription(pageDescription(pendingBookPosition));
+            }
+            @Override public void onStartTrackingTouch(SeekBar seekBar) {
+                movingSlider = true;
+            }
+            @Override public void onStopTrackingTouch(SeekBar seekBar) {
+                float target = Math.max(0f, Math.min(pageWidths.length, pendingBookPosition));
+                int page = Math.min(pageWidths.length - 1, (int) target);
+                float fraction = Math.max(0f, Math.min(1f, target - page));
+                int rowHeight = pageHeight(page, pageList.getWidth());
+                pageList.setSelectionFromTop(page, -Math.round(fraction * rowHeight));
+                bookPosition = target;
+                movingSlider = false;
+            }
+        };
+        pageSlider.setOnSeekBarChangeListener(pageSliderListener);
+        pageContainer.addView(pageSlider, new FrameLayout.LayoutParams(dp(64),
+            ViewGroup.LayoutParams.MATCH_PARENT, Gravity.RIGHT | Gravity.CENTER_VERTICAL));
+        root.addView(pageContainer, new LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT, 0, 1));
         setContentView(root);
+    }
+
+    private String pageDescription(float position) {
+        int count = pageWidths == null ? 0 : pageWidths.length;
+        int page = count == 0 ? 1 : Math.min(count, (int) Math.floor(position) + 1);
+        return "Страница " + page + " из " + count;
+    }
+
+    private void updateSlider(float position) {
+        int visualProgress = Math.round(Math.max(0f, Math.min(pageWidths.length, position))
+            / pageWidths.length * sliderMax);
+        pageSlider.setProgress(sliderMax - visualProgress);
     }
 
     private int dp(int value) {
         return Math.round(value * getResources().getDisplayMetrics().density);
     }
 
-    private void configureNavigation(int pageCount) {
-        pageSlider.setMax(pageCount - 1);
-        pageSlider.setProgress(pageCount - 1 - pageIndex);
-        pageSlider.setEnabled(pageCount > 1);
-        pageChangeListener = new SeekBar.OnSeekBarChangeListener() {
-            @Override public void onProgressChanged(SeekBar seekBar, int progress, boolean fromUser) {
-                if (!fromUser) return;
-                pageIndex = pageSlider.getMax() - progress;
-                updateNavigation();
+    private int pageHeight(int position, int width) {
+        int pageWidth = pageWidths[position];
+        int pageHeight = pageHeights[position];
+        if (pageWidth <= 0 || pageHeight <= 0) return Math.max(1, Math.round(width * 1.4142f));
+        return Math.max(1, Math.round((float) width * pageHeight / pageWidth));
+    }
+
+    private final class PageAdapter extends BaseAdapter {
+        private final int pageCount;
+
+        private PageAdapter(int pageCount) {
+            this.pageCount = pageCount;
+        }
+
+        @Override public int getCount() {
+            return pageCount;
+        }
+
+        @Override public Integer getItem(int position) {
+            return position;
+        }
+
+        @Override public long getItemId(int position) {
+            return position;
+        }
+
+        @Override public boolean hasStableIds() {
+            return true;
+        }
+
+        @Override public View getView(int position, View convertView, ViewGroup parent) {
+            ImageView imageView = convertView instanceof ImageView
+                ? (ImageView) convertView
+                : new ImageView(PdfActivity.this);
+            int width = pageList.getWidth();
+            if (width <= 0) width = getResources().getDisplayMetrics().widthPixels;
+            imageView.setLayoutParams(new AbsListView.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, pageHeight(position, width)));
+            imageView.setScaleType(ImageView.ScaleType.FIT_XY);
+            imageView.setBackgroundColor(Color.WHITE);
+            imageView.setTag(position);
+            Bitmap cached = pageCache.get(position);
+            if (cached != null && !cached.isRecycled()) imageView.setImageBitmap(cached);
+            else {
+                imageView.setImageDrawable(null);
+                requestPage(position, width);
             }
-            @Override public void onStartTrackingTouch(SeekBar seekBar) {
-            }
-            @Override public void onStopTrackingTouch(SeekBar seekBar) {
-                requestPage(pageIndex);
-            }
-        };
-        pageSlider.setOnSeekBarChangeListener(pageChangeListener);
-        updateNavigation();
+            return imageView;
+        }
     }
 
-    private void movePage(int delta) {
-        if (renderer == null) return;
-        int next = pageIndex + delta;
-        if (next < 0 || next >= renderer.getPageCount()) return;
-        pageIndex = next;
-        pageSlider.setProgress(pageSlider.getMax() - pageIndex);
-        updateNavigation();
-        requestPage(pageIndex);
+    private void requestPage(int position, int targetWidth) {
+        if (renderer == null || destroyed || renderingPages.contains(position)) return;
+        renderingPages.add(position);
+        int generation = renderGeneration;
+        rendererExecutor.execute(() -> renderPage(position, targetWidth, generation));
     }
 
-    private void updateNavigation() {
-        if (renderer == null || pageLabel == null) return;
-        int count = renderer.getPageCount();
-        pageLabel.setText((pageIndex + 1) + " / " + count);
-        previousButton.setEnabled(pageIndex > 0);
-        nextButton.setEnabled(pageIndex + 1 < count);
-    }
-
-    private void requestPage(int requestedPage) {
-        if (renderer == null || destroyed) return;
-        int generation = ++renderGeneration;
-        int width = Math.max(1, getResources().getDisplayMetrics().widthPixels - dp(32));
-        rendererExecutor.execute(() -> renderPage(requestedPage, width, generation));
-    }
-
-    private void renderPage(int requestedPage, int targetWidth, int generation) {
+    private void renderPage(int position, int targetWidth, int generation) {
         if (destroyed || generation != renderGeneration) return;
         Bitmap rendered = null;
+        int width = 0;
+        int height = 0;
         String failure = null;
-        try (PdfRenderer.Page page = renderer.openPage(requestedPage)) {
-            double widthScale = Math.min(2d, (double) targetWidth / page.getWidth());
-            double pixelScale = Math.sqrt((double) MAX_BITMAP_PIXELS / ((long) page.getWidth() * page.getHeight()));
+        try (PdfRenderer.Page page = renderer.openPage(position)) {
+            width = page.getWidth();
+            height = page.getHeight();
+            double widthScale = Math.min(2d, (double) targetWidth / width);
+            double pixelScale = Math.sqrt((double) MAX_BITMAP_PIXELS / ((long) width * height));
             float scale = (float) Math.min(widthScale, pixelScale);
-            int bitmapWidth = Math.max(1, Math.round(page.getWidth() * scale));
-            int bitmapHeight = Math.max(1, Math.round(page.getHeight() * scale));
+            int bitmapWidth = Math.max(1, Math.round(width * scale));
+            int bitmapHeight = Math.max(1, Math.round(height * scale));
             rendered = Bitmap.createBitmap(bitmapWidth, bitmapHeight, Bitmap.Config.ARGB_8888);
             rendered.eraseColor(Color.WHITE);
             Matrix matrix = new Matrix();
             matrix.setScale(scale, scale);
             page.render(rendered, null, matrix, PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY);
         } catch (Exception error) {
-            if (rendered != null) {
-                rendered.recycle();
-                rendered = null;
-            }
+            if (rendered != null) rendered.recycle();
+            rendered = null;
             failure = error.getMessage() == null ? "Неизвестная ошибка" : error.getMessage();
         }
         Bitmap result = rendered;
+        int pageWidth = width;
+        int pageHeight = height;
         String errorMessage = failure;
         mainHandler.post(() -> {
+            renderingPages.remove(position);
             if (destroyed || generation != renderGeneration) {
                 if (result != null) result.recycle();
                 return;
             }
+            if (pageWidths[position] == 0 && pageWidth > 0) {
+                pageWidths[position] = pageWidth;
+                pageHeights[position] = pageHeight;
+            }
+            ImageView imageView = visiblePage(position);
+            if (imageView != null) {
+                ViewGroup.LayoutParams params = imageView.getLayoutParams();
+                params.height = pageHeight(position, pageList.getWidth());
+                imageView.setLayoutParams(params);
+            }
             if (result == null) {
-                pageLabel.setText("Ошибка: " + errorMessage);
+                Log.w("ObsidiumPdf", "Failed to render page " + position + ": " + errorMessage);
                 return;
             }
-            if (bitmap != null) bitmap.recycle();
-            bitmap = result;
-            image.setImageBitmap(result);
-            pageSlider.setProgress(pageSlider.getMax() - requestedPage);
-            updateNavigation();
+            if (imageView == null) {
+                result.recycle();
+                return;
+            }
+            imageView.setImageBitmap(result);
+            putCache(position, result);
         });
+    }
+
+    private ImageView visiblePage(int position) {
+        int childIndex = position - pageList.getFirstVisiblePosition();
+        if (childIndex < 0 || childIndex >= pageList.getChildCount()) return null;
+        View child = pageList.getChildAt(childIndex);
+        return child instanceof ImageView && Integer.valueOf(position).equals(child.getTag())
+            ? (ImageView) child
+            : null;
+    }
+
+    private void putCache(int position, Bitmap bitmap) {
+        Bitmap previous = pageCache.put(position, bitmap);
+        if (previous != null) {
+            cachePixels -= bitmapPixels(previous);
+            recycleWhenDetached(previous);
+        }
+        cachePixels += bitmapPixels(bitmap);
+        while (cachePixels > MAX_CACHE_PIXELS && !pageCache.isEmpty()) {
+            Integer candidate = null;
+            Iterator<Integer> keys = pageCache.keySet().iterator();
+            while (keys.hasNext()) {
+                int key = keys.next();
+                if (visiblePage(key) == null) {
+                    candidate = key;
+                    break;
+                }
+            }
+            if (candidate == null) candidate = pageCache.keySet().iterator().next();
+            Bitmap removed = pageCache.remove(candidate);
+            cachePixels -= bitmapPixels(removed);
+            recycleWhenDetached(removed);
+        }
+    }
+
+    private long bitmapPixels(Bitmap bitmap) {
+        return (long) bitmap.getWidth() * bitmap.getHeight();
+    }
+
+    private void recycleWhenDetached(Bitmap bitmap) {
+        if (bitmap == null || bitmap.isRecycled()) return;
+        if (isBitmapVisible(bitmap)) deferredRecycle.add(bitmap);
+        else bitmap.recycle();
+    }
+
+    private boolean isBitmapVisible(Bitmap bitmap) {
+        if (pageList == null) return false;
+        for (int i = 0; i < pageList.getChildCount(); i++) {
+            View child = pageList.getChildAt(i);
+            if (child instanceof ImageView && ((ImageView) child).getDrawable() instanceof BitmapDrawable) {
+                Bitmap displayed = ((BitmapDrawable) ((ImageView) child).getDrawable()).getBitmap();
+                if (displayed == bitmap) return true;
+            }
+        }
+        return false;
+    }
+
+    private void recycleDetachedBitmaps() {
+        Iterator<Bitmap> bitmaps = deferredRecycle.iterator();
+        while (bitmaps.hasNext()) {
+            Bitmap bitmap = bitmaps.next();
+            if (!isBitmapVisible(bitmap)) {
+                if (!bitmap.isRecycled()) bitmap.recycle();
+                bitmaps.remove();
+            }
+        }
     }
 
     private void showError(String message) {
         TextView error = new TextView(this);
         error.setText(message);
         error.setTextColor(paletteText);
-        error.setBackgroundColor(paletteBackground);
         error.setGravity(Gravity.CENTER);
+        error.setBackgroundColor(paletteBackground);
         setContentView(error);
     }
 
@@ -315,9 +478,31 @@ public final class PdfActivity extends Activity {
         }
     }
 
-    private final class VerticalSeekBar extends SeekBar {
-        private boolean trackingTouch;
+    @Override protected void onSaveInstanceState(Bundle state) {
+        state.putFloat(POSITION_STATE, bookPosition);
+        super.onSaveInstanceState(state);
+    }
 
+    @Override protected void onDestroy() {
+        destroyed = true;
+        renderGeneration++;
+        if (pageList != null) {
+            for (int i = 0; i < pageList.getChildCount(); i++) {
+                View child = pageList.getChildAt(i);
+                if (child instanceof ImageView) ((ImageView) child).setImageDrawable(null);
+            }
+            pageList.setAdapter(null);
+        }
+        for (Bitmap bitmap : pageCache.values()) if (!bitmap.isRecycled()) bitmap.recycle();
+        for (Bitmap bitmap : deferredRecycle) if (!bitmap.isRecycled()) bitmap.recycle();
+        pageCache.clear();
+        deferredRecycle.clear();
+        rendererExecutor.execute(this::closeDocument);
+        rendererExecutor.shutdown();
+        super.onDestroy();
+    }
+
+    private final class VerticalSeekBar extends SeekBar {
         private VerticalSeekBar() {
             super(PdfActivity.this);
         }
@@ -331,7 +516,7 @@ public final class PdfActivity extends Activity {
             Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
             paint.setColor(paletteAccent);
             paint.setAlpha(70);
-            float center = getWidth() / 2f;
+            float center = getWidth() - dp(5);
             float top = getPaddingTop();
             float bottom = getHeight() - getPaddingBottom();
             canvas.drawRoundRect(center - dp(1), top, center + dp(1), bottom, dp(1), dp(1), paint);
@@ -345,10 +530,9 @@ public final class PdfActivity extends Activity {
             if (!isEnabled() || getMax() == 0) return false;
             int action = event.getActionMasked();
             if (action == MotionEvent.ACTION_DOWN) {
-                trackingTouch = true;
                 setPressed(true);
                 getParent().requestDisallowInterceptTouchEvent(true);
-                if (pageChangeListener != null) pageChangeListener.onStartTrackingTouch(this);
+                if (pageSliderListener != null) pageSliderListener.onStartTrackingTouch(this);
             }
             if (action == MotionEvent.ACTION_DOWN || action == MotionEvent.ACTION_MOVE || action == MotionEvent.ACTION_UP) {
                 float start = getPaddingTop();
@@ -356,11 +540,10 @@ public final class PdfActivity extends Activity {
                 float fraction = Math.max(0f, Math.min(1f, (event.getY() - start) / Math.max(1f, end - start)));
                 int progress = getMax() - Math.round(getMax() * fraction);
                 setProgress(progress);
-                if (pageChangeListener != null) pageChangeListener.onProgressChanged(this, progress, true);
+                if (pageSliderListener != null) pageSliderListener.onProgressChanged(this, progress, true);
             }
             if (action == MotionEvent.ACTION_UP || action == MotionEvent.ACTION_CANCEL) {
-                if (trackingTouch && pageChangeListener != null) pageChangeListener.onStopTrackingTouch(this);
-                trackingTouch = false;
+                if (pageSliderListener != null) pageSliderListener.onStopTrackingTouch(this);
                 setPressed(false);
                 if (action == MotionEvent.ACTION_UP) performClick();
                 getParent().requestDisallowInterceptTouchEvent(false);
@@ -374,21 +557,4 @@ public final class PdfActivity extends Activity {
         }
     }
 
-    @Override protected void onSaveInstanceState(Bundle state) {
-        state.putInt(PAGE_STATE, pageIndex);
-        super.onSaveInstanceState(state);
-    }
-
-    @Override protected void onDestroy() {
-        destroyed = true;
-        renderGeneration++;
-        if (image != null) image.setImageDrawable(null);
-        if (bitmap != null) {
-            bitmap.recycle();
-            bitmap = null;
-        }
-        rendererExecutor.execute(this::closeDocument);
-        rendererExecutor.shutdown();
-        super.onDestroy();
-    }
 }

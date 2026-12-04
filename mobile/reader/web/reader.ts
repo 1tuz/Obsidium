@@ -24,11 +24,11 @@ type BookView = HTMLElement & {
   goTo(href: string): Promise<void>; goToFraction(fraction: number): Promise<void>;
   next(): Promise<void>; prev(): Promise<void>;
   getCFI(index: number, range: Range): string;
-  renderer?: HTMLElement & { setStyles?(css: string): void };
+  renderer?: HTMLElement & { setStyles?(css: string): void; start: number; end: number; viewSize: number };
 };
 let book: BookView | null = null;
 let revision = 0;
-let pendingTarget: number | string | null = null;
+let pendingTarget: number | string | { direction: -1 | 1 } | null = null;
 let seeking = false;
 async function seekBook() {
   if (seeking) return;
@@ -40,7 +40,9 @@ async function seekBook() {
       const target = pendingTarget;
       pendingTarget = null;
       if (typeof target === 'number') await current.goToFraction(target);
-      else await current.goTo(target);
+      else if (typeof target === 'string') await current.goTo(target);
+      else if (target.direction === 1) await current.next();
+      else await current.prev();
     }
   } catch (error) {
     if (startedAt === revision) window.showError(`Не удалось перейти к странице: ${String(error)}`);
@@ -177,6 +179,7 @@ window.showBook = (name, encoded) => {
   let currentDocument: Document | null = null;
   let currentIndex = 0;
   let visibleHeadings: Element[] = [];
+  let removeTouches = () => {};
   const refreshPage = () => {
     if (current !== revision || book !== view || !currentDocument) return;
     const frame = currentDocument.defaultView?.frameElement;
@@ -201,6 +204,37 @@ window.showBook = (name, encoded) => {
     const detail = (event as CustomEvent<{ doc: Document; index: number }>).detail;
     currentDocument = detail.doc;
     currentIndex = detail.index;
+    let touchY = 0;
+    let atStart = false;
+    let atEnd = false;
+    removeTouches();
+    const onTouchStart = (touch: TouchEvent) => {
+      if (current !== revision || book !== view || touch.touches.length !== 1 || !view.renderer) return;
+      touchY = touch.touches[0].screenY;
+      atStart = view.renderer.start <= 2;
+      atEnd = view.renderer.viewSize - view.renderer.end <= 2;
+    };
+    const onTouchEnd = (touch: TouchEvent) => {
+      if (current !== revision || book !== view || !touch.changedTouches.length) return;
+      const delta = touchY - touch.changedTouches[0].screenY;
+      const direction = delta >= 40 && atEnd ? 1 : delta <= -40 && atStart ? -1 : 0;
+      if (direction) {
+        pendingTarget = { direction };
+        void seekBook();
+      }
+      atStart = false;
+      atEnd = false;
+    };
+    for (const target of [detail.doc, view]) {
+      target.addEventListener('touchstart', onTouchStart as EventListener, { passive: true });
+      target.addEventListener('touchend', onTouchEnd as EventListener, { passive: true });
+    }
+    removeTouches = () => {
+      for (const target of [detail.doc, view]) {
+        target.removeEventListener('touchstart', onTouchStart as EventListener);
+        target.removeEventListener('touchend', onTouchEnd as EventListener);
+      }
+    };
     visibleHeadings = [];
     minimap.replaceChildren();
     requestAnimationFrame(refreshPage);
