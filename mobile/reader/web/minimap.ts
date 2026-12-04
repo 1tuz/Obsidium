@@ -8,8 +8,9 @@ export function bindMinimap(container: HTMLElement, headings: HTMLElement[], nav
     const mark = document.createElement('span');
     const label = document.createElement('span');
     const level = Number(heading.tagName.slice(1));
+    button.type = 'button';
     button.setAttribute('aria-label', heading.textContent || `Заголовок ${level}`);
-    button.style.setProperty('--width', `${16 - (level - 1)}px`);
+    button.style.setProperty('--width', `${Math.max(10, 24 - (level - 1) * 3)}px`);
     mark.className = 'minimap-mark';
     label.className = 'minimap-label';
     label.textContent = heading.textContent || '';
@@ -20,7 +21,7 @@ export function bindMinimap(container: HTMLElement, headings: HTMLElement[], nav
     container.append(button);
     return button;
   });
-  const resize = () => container.style.setProperty('--step', `${Math.max(3, Math.min(12, container.clientHeight / Math.max(1, buttons.length)))}px`);
+  const resize = () => container.style.setProperty('--step', `${container.clientHeight / Math.max(1, buttons.length)}px`);
   const observer = new ResizeObserver(resize);
   observer.observe(container);
   observers.set(container, observer);
@@ -28,9 +29,9 @@ export function bindMinimap(container: HTMLElement, headings: HTMLElement[], nav
   let selected = -1;
   const select = (clientY: number) => {
     if (!buttons.length) return;
-    const first = buttons[0].getBoundingClientRect();
-    const step = first.height || 1;
-    selected = Math.max(0, Math.min(buttons.length - 1, Math.floor((clientY - first.top) / step)));
+    const bounds = container.getBoundingClientRect();
+    const position = Math.max(0, Math.min(1, (clientY - bounds.top) / Math.max(1, bounds.height)));
+    selected = Math.min(buttons.length - 1, Math.floor(position * buttons.length));
     buttons.forEach((button, index) => {
       const distance = Math.abs(index - selected);
       button.style.setProperty('--scale', String(1 + .6 * Math.max(0, 1 - distance / 3)));
@@ -48,10 +49,14 @@ export function bindMinimap(container: HTMLElement, headings: HTMLElement[], nav
     select(event.clientY);
   };
   container.onpointermove = (event) => { if (selected >= 0) select(event.clientY); };
-  container.onpointerup = () => {
+  container.onpointerup = (event) => {
     if (selected >= 0) navigate(selected);
+    if (container.hasPointerCapture(event.pointerId)) container.releasePointerCapture(event.pointerId);
     clear();
   };
-  container.onpointercancel = clear;
+  container.onpointercancel = (event) => {
+    if (container.hasPointerCapture(event.pointerId)) container.releasePointerCapture(event.pointerId);
+    clear();
+  };
   return (active) => buttons.forEach((button, index) => button.classList.toggle('active', index === active));
 }

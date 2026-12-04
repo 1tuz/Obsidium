@@ -54,9 +54,7 @@ public final class MainActivity extends Activity {
             }
             @Override public void onPageFinished(WebView view, String url) {
                 ready = true;
-                String palette = getPreferences(MODE_PRIVATE).getString("palette", "obsidium");
-                String mode = getPreferences(MODE_PRIVATE).getString("mode", "system");
-                view.evaluateJavascript("window.restoreSettings(" + JSONObject.quote(palette) + "," + JSONObject.quote(mode) + ")", null);
+                restoreReaderSettings();
                 if (pendingUri != null) {
                     Uri uri = pendingUri;
                     pendingUri = null;
@@ -90,6 +88,17 @@ public final class MainActivity extends Activity {
         }
         if (Intent.ACTION_VIEW.equals(getIntent().getAction())) pendingUri = getIntent().getData();
         web.loadUrl("https://appassets.androidplatform.net/index.html");
+    }
+
+    @Override protected void onResume() {
+        super.onResume();
+        if (ready) restoreReaderSettings();
+    }
+
+    private void restoreReaderSettings() {
+        String palette = getPreferences(MODE_PRIVATE).getString("palette", "obsidium");
+        String mode = getPreferences(MODE_PRIVATE).getString("mode", "system");
+        web.evaluateJavascript("window.restoreSettings(" + JSONObject.quote(palette) + "," + JSONObject.quote(mode) + ")", null);
     }
 
     private void openPicker() {

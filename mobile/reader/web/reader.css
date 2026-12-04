@@ -1,25 +1,32 @@
 :root { color-scheme: light dark; --bg: var(--q-palette-obsidium-light-background); --text: var(--q-palette-obsidium-light-text); --accent: var(--q-palette-obsidium-light-accent); font-family: system-ui, sans-serif; }
 * { box-sizing: border-box; }
-body { margin: 0; height: 100dvh; display: flex; flex-direction: column; background: var(--bg); color: var(--text); }
-header { height: 68px; display: flex; align-items: center; gap: 10px; padding: 0 16px; border-bottom: 1px solid color-mix(in srgb, var(--text) 12%, transparent); }
-.brand { display: flex; align-items: center; gap: 10px; margin-right: auto; }.brand strong, .brand small { display: block; }.brand strong { font-size: 15px; }.brand small { font-size: 9px; letter-spacing: .12em; }.mark { color: var(--accent); font-size: 30px; }
-button, select { font: inherit; color: var(--text); background: var(--bg); border: 1px solid color-mix(in srgb, var(--text) 25%, transparent); border-radius: 9px; padding: 10px 12px; } button { cursor: pointer; } #open, #open-empty { color: var(--text); background: var(--bg); border-color: var(--accent); font-weight: 600; }
-#options { padding: 14px 18px; border-bottom: 1px solid color-mix(in srgb, var(--text) 12%, transparent); } #options label { display: flex; justify-content: space-between; align-items: center; gap: 10px; padding: 5px 0; font-size: 14px; } select { max-width: 62%; }
-main { flex: 1; min-height: 0; display: flex; overflow: hidden; }
-#minimap { width: 35px; flex: none; display: flex; flex-direction: column; justify-content: center; padding: 0 6px; touch-action: none; }
-#minimap button { display: flex; align-items: center; position: relative; flex: 0 0 var(--step, 12px); width: 100%; padding: 0; background: transparent; overflow: visible; }
-.minimap-mark { display: block; height: 2px; width: calc(var(--width) * var(--scale, 1)); background: color-mix(in srgb, var(--text) 35%, transparent); border-radius: 2px; transition: width 90ms ease-out; }
+body { margin: 0; height: 100dvh; background: var(--bg); color: var(--text); }
+header { position: fixed; z-index: 4; top: max(8px, env(safe-area-inset-top)); right: 10px; display: flex; align-items: center; gap: 6px; }
+body.empty-state header { left: 10px; right: auto; }
+.brand { display: flex; align-items: center; gap: 7px; margin-right: 4px; }.brand strong { font-size: 14px; font-weight: 650; }.mark { color: var(--accent); font-size: 22px; }
+body:not(.empty-state) .brand { display: none; }
+button, select { font: inherit; color: var(--text); background: color-mix(in srgb, var(--text) 4%, var(--bg)); border: 1px solid color-mix(in srgb, var(--text) 16%, transparent); border-radius: 12px; padding: 8px 12px; } button { cursor: pointer; } #open, #theme-toggle, #open-empty { color: var(--text); border-color: color-mix(in srgb, var(--accent) 45%, transparent); font-weight: 600; }
+header button { width: 48px; height: 48px; padding: 0; border-radius: 50%; font-size: 20px; background: var(--bg); box-shadow: 0 2px 10px color-mix(in srgb, var(--text) 12%, transparent); }
+main { position: absolute; inset: 0; display: flex; overflow: hidden; }
+#minimap { width: 48px; flex: none; display: flex; flex-direction: column; justify-content: center; padding: 0 8px; touch-action: none; }
+#minimap button { display: flex; align-items: center; position: relative; flex: 0 0 var(--step, 12px); width: 100%; padding: 0; border: 0; border-radius: 0; box-shadow: none; background: transparent; overflow: visible; }
+.minimap-mark { display: block; height: min(4px, var(--step, 12px)); width: calc(var(--width) * var(--scale, 1)); background: color-mix(in srgb, var(--text) 35%, transparent); border-radius: 3px; transition: width 90ms ease-out; }
 #minimap button.active .minimap-mark, #minimap button.selected .minimap-mark { background: var(--accent); }
-.minimap-label { display: none; position: absolute; z-index: 3; left: 34px; max-width: 190px; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; padding: 5px 8px; border-radius: 6px; background: var(--bg); color: var(--text); box-shadow: 0 2px 8px color-mix(in srgb, var(--text) 20%, transparent); font-size: 12px; }
+.minimap-label { display: none; position: absolute; z-index: 3; left: 28px; max-width: min(220px, calc(100vw - 90px)); overflow: hidden; white-space: nowrap; text-overflow: ellipsis; padding: 6px 9px; border-radius: 8px; background: var(--bg); color: var(--text); box-shadow: 0 2px 10px color-mix(in srgb, var(--text) 22%, transparent); font-size: 12px; }
 #minimap button.selected .minimap-label { display: block; }
-#document { flex: 1; min-width: 0; overflow-y: scroll; scrollbar-color: var(--accent) transparent; padding: 14px 24px 80px 8px; line-height: 1.7; overflow-wrap: anywhere; } h1,h2,h3,h4,h5,h6 { line-height: 1.25; margin: 1.5em 0 .6em; } a { color: var(--text); } pre { overflow-x: auto; padding: 14px; background: color-mix(in srgb, var(--text) 7%, var(--bg)); border-radius: 8px; } code { font-family: monospace; } blockquote { margin-left: 0; padding-left: 16px; border-left: 3px solid var(--accent); } table { display: block; max-width: 100%; overflow-x: auto; border-collapse: collapse; } td,th { padding: 6px 10px; border: 1px solid color-mix(in srgb, var(--text) 20%, transparent); } img { max-width: 100%; } .empty { margin: 24vh auto 0; text-align: center; max-width: 280px; } .empty > span { color: var(--accent); font-size: 48px; } .empty h1 { font-size: 23px; margin: .5em 0; } .empty p { font-size: 14px; }
-
-#scroll { appearance: none; writing-mode: vertical-lr; direction: ltr; width: 24px; height: calc(100% - 32px); margin: 16px 0; background: transparent; touch-action: none; }
-#scroll::-webkit-slider-runnable-track { width: 3px; border-radius: 4px; background: color-mix(in srgb, var(--text) 12%, transparent); }
-#scroll::-webkit-slider-thumb { appearance: none; width: 5px; height: 40px; border-radius: 5px; background: var(--accent); }
+#document { flex: 1; min-width: 0; overflow-y: scroll; scrollbar-color: var(--accent) transparent; padding: 64px 32px 76px 8px; line-height: 1.7; overflow-wrap: anywhere; } h1,h2,h3,h4,h5,h6 { line-height: 1.25; margin: 1.5em 0 .6em; } a { color: var(--text); } pre { overflow-x: auto; padding: 14px; background: color-mix(in srgb, var(--text) 7%, var(--bg)); border-radius: 8px; } code { font-family: monospace; } blockquote { margin-left: 0; padding-left: 16px; border-left: 3px solid var(--accent); } table { display: block; max-width: 100%; overflow-x: auto; border-collapse: collapse; } td,th { padding: 6px 10px; border: 1px solid color-mix(in srgb, var(--text) 20%, transparent); } img { max-width: 100%; } body.empty-state #document { display: grid; place-items: center; } .empty { margin: 0 auto; text-align: center; max-width: 280px; } .empty > span { color: var(--accent); font-size: 48px; } .empty h1 { font-size: 23px; margin: .5em 0; }.empty p { font-size: 14px; }
+#reader-controls { position: fixed; z-index: 4; right: 12px; bottom: max(12px, env(safe-area-inset-bottom)); }
+#theme-toggle { width: 48px; height: 48px; padding: 0; border-radius: 50%; font-size: 0; background: var(--bg); box-shadow: 0 2px 10px color-mix(in srgb, var(--text) 12%, transparent); }
+#theme-toggle::before { content: '◐'; font-size: 20px; }
+#scroll { position: fixed; z-index: 3; right: 8px; top: 50%; transform: translateY(-50%); appearance: none; writing-mode: vertical-lr; direction: ltr; width: 24px; height: 42vh; margin: 0; background: transparent; touch-action: none; }
+#scroll::-webkit-slider-runnable-track { width: 3px; border-radius: 4px; background: color-mix(in srgb, var(--text) 16%, transparent); }
+#scroll::-webkit-slider-thumb { appearance: none; width: 15px; height: 15px; border-radius: 50%; background: var(--accent); }
 #scroll:disabled { visibility: hidden; }
-
+#settings-backdrop { position: fixed; inset: 0; z-index: 10; display: flex; align-items: flex-end; background: color-mix(in srgb, var(--text) 32%, transparent); }
+#settings-backdrop[hidden] { display: none; }
+#options { width: 100%; padding: 20px 20px calc(20px + env(safe-area-inset-bottom)); border-radius: 22px 22px 0 0; background: var(--bg); box-shadow: 0 -8px 32px color-mix(in srgb, var(--text) 18%, transparent); }
+.settings-heading { display: flex; align-items: center; gap: 12px; margin-bottom: 12px; }.settings-heading h2 { margin: 0 auto 0 0; font-size: 18px; }
+#options label { display: flex; justify-content: space-between; align-items: center; gap: 12px; padding: 9px 0; font-size: 14px; } select { min-width: 56%; max-width: 65%; padding: 10px 12px; }
 .plain-file { white-space: pre; overflow-x: auto; line-height: 1.5; background: transparent; padding: 0; }
-
 #document.book { padding: 0; overflow: hidden; }
 foliate-view { display: block; width: 100%; height: 100%; }
