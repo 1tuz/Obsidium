@@ -86,8 +86,7 @@ function applyTheme() {
   document.documentElement.style.colorScheme = resolved;
   if (book?.renderer?.setStyles) {
     const colors = getComputedStyle(document.body);
-    const accent = getComputedStyle(element<HTMLElement>('open')).backgroundColor;
-    book.renderer.setStyles(`html,body { background:${colors.backgroundColor} !important; } body,body * { color:${colors.color} !important; background-color:transparent !important; } a,a * { color:${accent} !important; }`);
+    book.renderer.setStyles(`html,body { background:${colors.backgroundColor} !important; } body,body * { color:${colors.color} !important; background-color:transparent !important; } a,a * { color:${colors.color} !important; }`);
   }
 }
 
