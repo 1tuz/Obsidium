@@ -79,3 +79,9 @@ android:
   - 'obsidium-app/src/styles/themes/palettes.css'
   - 'obsidium-app/src/styles/themes/palette-semantic.css'
   - 'obsidium-app/src-tauri/icons/**'
+reader:
+  - 'mobile/reader/**'
+  - 'obsidium-app/src/modules/export/markdownToHtml.ts'
+  - 'obsidium-app/src/modules/theme/**'
+  - 'obsidium-app/src/styles/themes/palettes.css'
+  - 'obsidium-app/vendor/foliate-js'

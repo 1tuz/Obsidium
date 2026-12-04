@@ -1,0 +1,24 @@
+plugins { id 'com.android.application' }
+
+android {
+    namespace 'com.obsidium.reader'
+    compileSdk 36
+    buildToolsVersion '36.0.0'
+    defaultConfig {
+        applicationId 'com.obsidium.reader'
+        minSdk 26
+        targetSdk 35
+        versionCode 1
+        versionName '0.1.0'
+    }
+    sourceSets.main.assets.srcDir layout.buildDirectory.dir('readerAssets')
+}
+
+tasks.register('bundleReader', Exec) {
+    workingDir rootProject.projectDir
+    commandLine 'node', 'bundle.mjs', layout.buildDirectory.dir('readerAssets').get().asFile.absolutePath
+    inputs.dir rootProject.file('web')
+    inputs.dir rootProject.file('../../obsidium-app/src')
+    outputs.dir layout.buildDirectory.dir('readerAssets')
+}
+tasks.named('preBuild').configure { dependsOn 'bundleReader' }
