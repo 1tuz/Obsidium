@@ -19,6 +19,8 @@ let documentObserver: ResizeObserver | null = null;
 const minimap = element<HTMLElement>('minimap');
 const palette = element<HTMLSelectElement>('palette');
 const mode = element<HTMLSelectElement>('mode');
+const themeToggle = element<HTMLButtonElement>('theme-toggle');
+const settingsBackdrop = element<HTMLElement>('settings-backdrop');
 type BookView = HTMLElement & {
   open(file: File): Promise<void>; init(options: object): Promise<void>; close(): void;
   goTo(href: string): Promise<void>; goToFraction(fraction: number): Promise<void>;
@@ -51,7 +53,6 @@ async function seekBook() {
     if (book && pendingTarget !== null) void seekBook();
   }
 }
-const options = element<HTMLElement>('options');
 const scroll = element<HTMLInputElement>('scroll');
 scroll.addEventListener('input', () => {
   if (book) { pendingTarget = Number(scroll.value) / 1000; void seekBook(); }
@@ -84,6 +85,9 @@ function applyTheme() {
     document.documentElement.style.setProperty(`--${token === 'background' ? 'bg' : token}`, `var(--q-palette-${palette.value}-${resolved}-${token})`);
   }
   document.documentElement.style.colorScheme = resolved;
+  const nextMode = resolved === 'dark' ? 'light' : 'dark';
+  themeToggle.textContent = nextMode === 'dark' ? 'Тёмная' : 'Светлая';
+  themeToggle.setAttribute('aria-label', `Включить ${nextMode === 'dark' ? 'тёмную' : 'светлую'} тему`);
   if (book?.renderer?.setStyles) {
     const colors = getComputedStyle(document.body);
     book.renderer.setStyles(`html,body { background:${colors.backgroundColor} !important; } body,body * { color:${colors.color} !important; background-color:transparent !important; } a,a * { color:${colors.color} !important; }`);
@@ -94,11 +98,22 @@ for (const select of [palette, mode]) select.addEventListener('change', () => {
   window.Reader.save(select.id, select.value);
   applyTheme();
 });
+themeToggle.addEventListener('click', () => {
+  mode.value = mode.value === 'system'
+    ? (matchMedia('(prefers-color-scheme: dark)').matches ? 'light' : 'dark')
+    : mode.value === 'dark' ? 'light' : 'dark';
+  window.Reader.save('mode', mode.value);
+  applyTheme();
+});
 matchMedia('(prefers-color-scheme: dark)').addEventListener('change', applyTheme);
 applyTheme();
 
 for (const id of ['open', 'open-empty']) element<HTMLButtonElement>(id).addEventListener('click', () => window.Reader.open());
-element<HTMLButtonElement>('settings').addEventListener('click', () => { options.hidden = !options.hidden; });
+const closeSettings = () => { settingsBackdrop.hidden = true; };
+element<HTMLButtonElement>('settings').addEventListener('click', () => { settingsBackdrop.hidden = false; });
+element<HTMLButtonElement>('settings-close').addEventListener('click', closeSettings);
+settingsBackdrop.addEventListener('click', (event) => { if (event.target === settingsBackdrop) closeSettings(); });
+document.addEventListener('keydown', (event) => { if (event.key === 'Escape') closeSettings(); });
 article.addEventListener('click', (event) => {
   if ((event.target as Element).closest('a')) event.preventDefault();
 });
@@ -110,6 +125,7 @@ window.showDocument = (name, markdown) => {
   book = null;
   documentObserver?.disconnect();
   article.classList.remove('book');
+  document.body.classList.remove('empty-state');
   document.title = name;
   if (/\.(md|markdown|mdown|mkd)$/i.test(name)) article.innerHTML = renderMarkdownToHtml(markdown);
   else {
@@ -156,6 +172,7 @@ window.showError = (message) => {
   const error = document.createElement('p');
   error.textContent = message;
   article.classList.remove('book');
+  document.body.classList.remove('empty-state');
   article.replaceChildren(error);
   scroll.disabled = true;
   minimap.replaceChildren();
@@ -166,6 +183,7 @@ window.showBook = (name, encoded) => {
   pendingTarget = null;
   documentObserver?.disconnect();
   article.onscroll = null;
+  document.body.classList.remove('empty-state');
   book?.close();
   const bytes = Uint8Array.from(atob(encoded), (character) => character.charCodeAt(0));
   const file = new File([bytes], name);

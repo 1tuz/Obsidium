@@ -1,6 +1,7 @@
 package com.obsidium.reader;
 
 import android.app.Activity;
+import android.app.Dialog;
 import android.content.res.ColorStateList;
 import android.content.res.Configuration;
 import android.content.res.TypedArray;
@@ -11,12 +12,14 @@ import android.graphics.Matrix;
 import android.graphics.Paint;
 import android.graphics.pdf.PdfRenderer;
 import android.graphics.drawable.BitmapDrawable;
+import android.graphics.drawable.GradientDrawable;
 import android.net.Uri;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
 import android.os.ParcelFileDescriptor;
 import android.util.Log;
+import android.util.TypedValue;
 import android.view.Gravity;
 import android.view.MotionEvent;
 import android.view.View;
@@ -61,6 +64,8 @@ public final class PdfActivity extends Activity {
     private ListView pageList;
     private PageAdapter pageAdapter;
     private VerticalSeekBar pageSlider;
+    private TextView pageStatus;
+    private String readerMode;
     private int[] pageWidths;
     private int[] pageHeights;
     private int paletteBackground;
@@ -76,6 +81,7 @@ public final class PdfActivity extends Activity {
     private SeekBar.OnSeekBarChangeListener pageSliderListener;
 
     @Override public void onCreate(Bundle state) {
+        readerMode = getIntent().getStringExtra("mode");
         boolean darkTheme = resolveDarkTheme();
         setTheme(darkTheme
             ? android.R.style.Theme_Material_NoActionBar
@@ -105,6 +111,7 @@ public final class PdfActivity extends Activity {
             pendingBookPosition = bookPosition;
             pageAdapter = new PageAdapter(pageCount);
             pageList.setAdapter(pageAdapter);
+            updatePageStatus(bookPosition);
             pageSlider.setMax(sliderMax);
             updateSlider(bookPosition);
             pageSlider.setContentDescription(pageDescription(bookPosition));
@@ -220,6 +227,7 @@ public final class PdfActivity extends Activity {
                 bookPosition = atEnd ? totalItemCount : Math.min(totalItemCount, firstVisibleItem + fraction);
                 updateSlider(bookPosition);
                 pageSlider.setContentDescription(pageDescription(bookPosition));
+                updatePageStatus(bookPosition);
             }
         });
         pageContainer.addView(pageList, new FrameLayout.LayoutParams(
@@ -247,11 +255,35 @@ public final class PdfActivity extends Activity {
                 pageList.setSelectionFromTop(page, -Math.round(fraction * rowHeight));
                 bookPosition = target;
                 movingSlider = false;
+                updatePageStatus(bookPosition);
             }
         };
         pageSlider.setOnSeekBarChangeListener(pageSliderListener);
         pageContainer.addView(pageSlider, new FrameLayout.LayoutParams(dp(64),
             ViewGroup.LayoutParams.MATCH_PARENT, Gravity.RIGHT | Gravity.CENTER_VERTICAL));
+        LinearLayout actions = new LinearLayout(this);
+        actions.setGravity(Gravity.CENTER_VERTICAL);
+        actions.setPadding(dp(8), dp(4), dp(8), dp(4));
+        actions.setBackground(roundedSurface());
+        actions.setElevation(dp(6));
+        pageStatus = new TextView(this);
+        pageStatus.setTextColor(paletteText);
+        pageStatus.setTextSize(14);
+        pageStatus.setGravity(Gravity.CENTER);
+        pageStatus.setContentDescription("Текущая страница");
+        actions.addView(pageStatus, new LinearLayout.LayoutParams(0, dp(48), 1));
+        TextView themeButton = actionButton("◐", "Переключить светлую и тёмную тему");
+        themeButton.setOnClickListener(view -> toggleTheme());
+        actions.addView(themeButton);
+        TextView settingsButton = actionButton("⚙", "Настройки чтения");
+        settingsButton.setOnClickListener(view -> showSettingsSurface());
+        actions.addView(settingsButton);
+        FrameLayout.LayoutParams actionsParams = new FrameLayout.LayoutParams(
+            ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT,
+            Gravity.BOTTOM | Gravity.RIGHT);
+        actionsParams.bottomMargin = dp(16);
+        actionsParams.rightMargin = dp(64);
+        pageContainer.addView(actions, actionsParams);
         root.addView(pageContainer, new LinearLayout.LayoutParams(
             ViewGroup.LayoutParams.MATCH_PARENT, 0, 1));
         setContentView(root);
@@ -261,6 +293,95 @@ public final class PdfActivity extends Activity {
         int count = pageWidths == null ? 0 : pageWidths.length;
         int page = count == 0 ? 1 : Math.min(count, (int) Math.floor(position) + 1);
         return "Страница " + page + " из " + count;
+    }
+
+    private GradientDrawable roundedSurface() {
+        GradientDrawable background = new GradientDrawable();
+        background.setColor(paletteBackground);
+        background.setCornerRadius(dp(28));
+        background.setStroke(dp(1), Color.argb(48, Color.red(paletteText), Color.green(paletteText), Color.blue(paletteText)));
+        return background;
+    }
+
+    private TextView actionButton(String label, String description) {
+        TextView button = new TextView(this);
+        button.setText(label);
+        button.setTextColor(paletteText);
+        button.setTextSize(18);
+        button.setGravity(Gravity.CENTER);
+        button.setMinWidth(dp(48));
+        button.setMinimumHeight(dp(48));
+        button.setPadding(dp(8), 0, dp(8), 0);
+        button.setContentDescription(description);
+        button.setClickable(true);
+        button.setFocusable(true);
+        TypedValue ripple = new TypedValue();
+        if (getTheme().resolveAttribute(android.R.attr.selectableItemBackground, ripple, true)) {
+            button.setBackgroundResource(ripple.resourceId);
+        }
+        return button;
+    }
+
+    private void updatePageStatus(float position) {
+        if (pageStatus == null || pageWidths == null) return;
+        int page = Math.min(pageWidths.length, (int) Math.floor(position) + 1);
+        pageStatus.setText(page + " / " + pageWidths.length);
+    }
+
+    private void toggleTheme() {
+        String nextMode = resolveDarkTheme() ? "light" : "dark";
+        changeTheme(nextMode);
+    }
+
+    private void showSettingsSurface() {
+        Dialog dialog = new Dialog(this);
+        LinearLayout surface = new LinearLayout(this);
+        surface.setOrientation(LinearLayout.VERTICAL);
+        surface.setPadding(dp(24), dp(20), dp(24), dp(16));
+        surface.setBackground(roundedSurface());
+        TextView title = new TextView(this);
+        title.setText("Настройки чтения");
+        title.setTextColor(paletteText);
+        title.setTextSize(20);
+        surface.addView(title, new LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT, dp(48)));
+        addModeOption(surface, dialog, "Как в системе", "system");
+        addModeOption(surface, dialog, "Светлая тема", "light");
+        addModeOption(surface, dialog, "Тёмная тема", "dark");
+        dialog.setContentView(surface);
+        android.view.Window window = dialog.getWindow();
+        if (window != null) {
+            window.setBackgroundDrawableResource(android.R.color.transparent);
+            window.setGravity(Gravity.BOTTOM);
+            window.setLayout(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            window.addFlags(android.view.WindowManager.LayoutParams.FLAG_DIM_BEHIND);
+            android.view.WindowManager.LayoutParams params = window.getAttributes();
+            params.dimAmount = 0.32f;
+            window.setAttributes(params);
+        }
+        dialog.show();
+        if (window != null) window.setLayout(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+    }
+
+    private void addModeOption(LinearLayout surface, Dialog dialog, String label, String mode) {
+        boolean selected = mode.equals(readerMode);
+        TextView option = actionButton(selected ? label + " ✓" : label,
+            selected ? label + ", выбрана" : label);
+        option.setGravity(Gravity.LEFT | Gravity.CENTER_VERTICAL);
+        option.setTextSize(16);
+        surface.addView(option, new LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT, dp(52)));
+        option.setOnClickListener(view -> {
+            dialog.dismiss();
+            if (!mode.equals(readerMode)) changeTheme(mode);
+        });
+    }
+
+    private void changeTheme(String mode) {
+        readerMode = mode;
+        getSharedPreferences("MainActivity", MODE_PRIVATE).edit().putString("mode", mode).apply();
+        getIntent().putExtra("mode", mode);
+        recreate();
     }
 
     private void updateSlider(float position) {
