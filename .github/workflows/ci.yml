@@ -60,7 +60,7 @@ jobs:
         if: github.event_name == 'workflow_dispatch'
         id: manual
         run: |
-          for name in frontend_types frontend_related frontend_full rust_core rust_app rust_cli rust_workspace rust_lock agent_surface docs workflow release_contract installer_scripts android; do
+          for name in frontend_types frontend_related frontend_full rust_core rust_app rust_cli rust_workspace rust_lock agent_surface docs workflow release_contract installer_scripts android reader; do
             echo "$name=true" >> "$GITHUB_OUTPUT"
           done
 
@@ -125,16 +125,23 @@ jobs:
           fi
 
       - uses: actions/setup-node@v7
-        if: steps.changes.outputs.frontend_types == 'true' || steps.changes.outputs.frontend_related == 'true' || steps.changes.outputs.frontend_full == 'true' || steps.manual.outputs.frontend_types == 'true'
+        if: steps.changes.outputs.frontend_types == 'true' || steps.changes.outputs.frontend_related == 'true' || steps.changes.outputs.frontend_full == 'true' || steps.manual.outputs.frontend_types == 'true' || steps.changes.outputs.reader == 'true' || steps.manual.outputs.reader == 'true'
         with:
           node-version: 22
           cache: npm
           cache-dependency-path: obsidium-app/package-lock.json
 
       - name: Install frontend dependencies
-        if: steps.changes.outputs.frontend_types == 'true' || steps.changes.outputs.frontend_related == 'true' || steps.changes.outputs.frontend_full == 'true' || steps.manual.outputs.frontend_types == 'true'
+        if: steps.changes.outputs.frontend_types == 'true' || steps.changes.outputs.frontend_related == 'true' || steps.changes.outputs.frontend_full == 'true' || steps.manual.outputs.frontend_types == 'true' || steps.changes.outputs.reader == 'true' || steps.manual.outputs.reader == 'true'
         working-directory: obsidium-app
         run: npm ci
+
+      - name: Check Android reader
+        if: steps.changes.outputs.reader == 'true' || steps.manual.outputs.reader == 'true'
+        working-directory: mobile/reader
+        run: |
+          node bundle.mjs "$RUNNER_TEMP/obsidium-reader"
+          node tests/reader.test.mjs "$RUNNER_TEMP/obsidium-reader"
 
       - name: Check TypeScript
         if: steps.changes.outputs.frontend_types == 'true' || steps.manual.outputs.frontend_types == 'true'
