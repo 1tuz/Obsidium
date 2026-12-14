@@ -299,8 +299,13 @@ test('release builds all platforms before the single publish job', () => {
   assert.match(release, /tags:\s*\[['"]v\*['"]\]/u);
   assert.match(release, /workflow_dispatch:/u);
   assert.match(release, /cancel-in-progress:\s*false/u);
-  assert.match(release, /platform: Windows[\s\S]*platform: macOS[\s\S]*platform: Linux/u);
-  assert.match(release, /needs:\s*\[preflight, build\]/u);
+  assert.match(release, /platform: Windows[\s\S]*platform: Linux/u);
+  const mac = release.split('\n  macos:\n')[1]?.split('\n  publish:\n')[0];
+  assert.ok(mac, 'macOS packaging job is missing');
+  assert.match(mac, /needs: preflight[\s\S]*runs-on: macos-/u);
+  assert.match(mac, /macos-signing-verify-bundle\.sh[\s\S]*hdiutil create[\s\S]*signer sign[\s\S]*collect macos[\s\S]*name: release-macOS/u);
+  assert.doesNotMatch(release, /APPLE_SIGNING_IDENTITY:\s*['"]?-['"]?/u);
+  assert.match(release, /publish:[\s\S]*needs:\s*\[preflight, build, macos\]/u);
   assert.equal((release.match(/gh release edit[^\n]*--draft=false/gu) ?? []).length, 1);
 });
 
