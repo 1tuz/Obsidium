@@ -54,6 +54,9 @@ pub struct SearchIndexSettings {
     pub max_query_terms: usize,
     /// Groups of interchangeable words; a query term expands to its whole group.
     pub synonym_groups: Vec<Vec<String>>,
+    pub hybrid_enabled: bool,
+    pub hybrid_auto_index: bool,
+    pub hybrid_idle_seconds: u64,
 }
 
 impl Default for SearchIndexSettings {
@@ -62,6 +65,9 @@ impl Default for SearchIndexSettings {
             candidate_pool_size: 256,
             max_query_terms: 64,
             synonym_groups: Vec::new(),
+            hybrid_enabled: false,
+            hybrid_auto_index: true,
+            hybrid_idle_seconds: 60,
         }
     }
 }

@@ -1,6 +1,6 @@
 [package]
 name = "obsidium-cli-package"
-version = "0.2.8"
+version = "0.2.9"
 description = "Headless CLI for Obsidium"
 authors = ["Obsidium contributors"]
 license = "AGPL-3.0-only"

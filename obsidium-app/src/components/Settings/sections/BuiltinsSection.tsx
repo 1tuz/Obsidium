@@ -1,3 +1,6 @@
+import { useState } from 'react';
+import { NumberControl } from '../controls/NumberControl';
+import { searchKnowledgeBase } from '../../../modules/search/gateway';
 import { Switch } from '../../Common/Switch';
 import { Dropdown } from '../../Common/Dropdown';
 import { ColorControl } from '../controls/ColorControl';
@@ -11,7 +14,20 @@ import { Row } from '../Row';
 import { Section } from '../Section';
 import type { SettingsSectionProps } from '../types';
 
-export function BuiltinsSection({ config, onChange }: SettingsSectionProps) {
+export function BuiltinsSection({ config, onChange, workspacePath = null }: SettingsSectionProps & { workspacePath?: string | null }) {
+  const [hybridStatus, setHybridStatus] = useState<'idle' | 'working' | 'indexing' | 'ready' | 'not_allowed' | 'fallback'>('idle');
+  const search = config.search;
+  const patchSearch = (value: Partial<typeof search>) => onChange({ ...config, search: { ...search, ...value } });
+  const reindex = async () => {
+    if (!workspacePath) return;
+    setHybridStatus('working');
+    try {
+      const response = await searchKnowledgeBase(workspacePath, '', 1, true);
+      setHybridStatus(response.hybridStatus === 'indexing' ? 'indexing' : response.hybridStatus === 'not_allowed' ? 'not_allowed' : response.hybridFallback ? 'fallback' : 'ready');
+    } catch {
+      setHybridStatus('fallback');
+    }
+  };
   const builtins = { ...DEFAULT_BUILTINS, ...config.builtins };
   const patch = (value: Partial<BuiltinPluginSettings>) => onChange({
     ...config,
@@ -78,6 +94,28 @@ export function BuiltinsSection({ config, onChange }: SettingsSectionProps) {
             onChange={(panes) => patch({ panes })}
           />
         </Row>
+      </Section>
+      <Section title={t('settings.hybrid.title')}>
+        <Row label={t('settings.hybrid.enable')} description={t('settings.hybrid.hint')}>
+          <Switch checked={search?.hybridEnabled ?? false} label={t('settings.hybrid.enable')}
+            onChange={(hybridEnabled) => patchSearch({ hybridEnabled })} />
+        </Row>
+        {search?.hybridEnabled && <>
+          <Row label={t('settings.hybrid.auto')}>
+            <Switch checked={search.hybridAutoIndex ?? true} label={t('settings.hybrid.auto')}
+              onChange={(hybridAutoIndex) => patchSearch({ hybridAutoIndex })} />
+          </Row>
+          <Row label={t('settings.hybrid.idle')}>
+            <NumberControl value={search.hybridIdleSeconds ?? 60} min={5} max={600}
+              ariaLabel={t('settings.hybrid.idle')}
+              onChange={(hybridIdleSeconds) => patchSearch({ hybridIdleSeconds: Math.round(hybridIdleSeconds) })} />
+          </Row>
+          <Row label={t('settings.hybrid.index')} description={t(`settings.hybrid.${hybridStatus === 'idle' ? 'idleStatus' : hybridStatus}`)}>
+            <Button size="xs" disabled={!workspacePath || hybridStatus === 'working'} onClick={() => void reindex()}>
+              {t('settings.hybrid.reindex')}
+            </Button>
+          </Row>
+        </>}
       </Section>
       {builtins.highlightr !== false && <Section title={t('settings.builtins.palette')}>
         {colors.map((color, index) => <Row key={`${index}-${color}`}

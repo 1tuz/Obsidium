@@ -14,10 +14,7 @@ not run in CI. Tagged releases use `release.yml` to build all three platform pac
 or pull request. It checks patch whitespace with `git diff --check`; it does not lint or validate
 documentation content. Branch filters exclude tag pushes.
 
-The macOS bundle is ad-hoc signed with identity `-`. This produces a code signature but does not make
-downloads trusted by Gatekeeper or eligible for notarization. Normal first-launch approval for
-quarantined downloads requires an Apple Developer ID certificate and Apple notarization; those
-credentials are not configured in this repository's GitHub Actions secrets.
+The release app and its CLI are signed locally with the pinned srelens Dev Codesign identity. The private key stays in the signing keychain. The macOS runner checks the signed source tree, identifier, designated requirement and certificate fingerprint, creates a DMG and signs the update archive. This local identity does not provide Apple notarization. See [[release-and-updates]].
 
 `.github/workflows/release.yml` builds the three targets on `v*` tags and publishes a GitHub Release
 only after all platform packages, signatures, and `latest.json` pass validation. The scheduled

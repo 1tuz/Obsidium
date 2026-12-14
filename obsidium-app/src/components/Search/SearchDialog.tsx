@@ -127,6 +127,7 @@ export function SearchDialog({
           </IconButton>
         )}
       </div>
+      {search.hybridFallback && <div role="status">{t('search.hybridFallback')}</div>}
       <ScrollArea
         ref={resultListRef}
         className="q-search-results"

@@ -9,8 +9,9 @@ export function searchKnowledgeBase(
   workspacePath: string,
   query: string,
   limit = 50,
+  reindex = false,
 ): Promise<SearchResponse> {
-  return invoke<SearchResponse>('search_knowledge_base', { workspacePath, query, limit });
+  return invoke<SearchResponse>('search_knowledge_base', { workspacePath, query, limit, reindex });
 }
 
 export function getSearchIndexStatus(workspacePath: string): Promise<SearchIndexStatus> {
