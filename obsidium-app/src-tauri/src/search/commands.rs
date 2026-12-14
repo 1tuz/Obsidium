@@ -3,13 +3,15 @@ use super::dataview::QueryOutput;
 use super::error::SearchError;
 use super::fields::NoteFields;
 use super::models::{
-    Backlink, NoteSuggestion, OutgoingLink, SearchIndexStatus, SearchResponse, WikiLinkResolution,
+    Backlink, NoteSuggestion, OutgoingLink, SearchIndexStatus, SearchResponse, SearchResult,
+    WikiLinkResolution,
 };
 use super::CalendarEvent;
 use crate::app_core::Core;
 use crate::blocking::run_blocking;
 use crate::files::error::FileCommandError;
 use obsidium_core::search::activity::{ActivityMeasure, ActivityNote};
+use serde::Serialize;
 use std::sync::Arc;
 use tauri::State;
 
@@ -32,21 +34,220 @@ pub async fn prepare_search_index(
     .await
 }
 
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct GuiSearchResponse {
+    #[serde(flatten)]
+    response: SearchResponse,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    hybrid_fallback: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    hybrid_status: Option<&'static str>,
+}
+
 #[tauri::command]
 pub async fn search_knowledge_base(
     core: State<'_, Arc<Core>>,
     workspace_path: String,
     query: String,
     limit: Option<usize>,
-) -> Result<SearchResponse, SearchError> {
+    reindex: Option<bool>,
+) -> Result<GuiSearchResponse, SearchError> {
     let service = core.search.clone();
     let settings = core.settings.get_config().search;
     let core = Arc::clone(&core);
     run_blocking(move || {
-        let workspace_path = core.access.check_root(&workspace_path)?;
-        service.search(&workspace_path.to_string_lossy(), &query, limit, &settings)
+        let root = core.access.check_root(&workspace_path)?;
+        let mut response = service.search(&root.to_string_lossy(), &query, limit, &settings)?;
+        if !settings.hybrid_enabled {
+            return Ok(GuiSearchResponse {
+                response,
+                hybrid_fallback: None,
+                hybrid_status: None,
+            });
+        }
+        let filters = obsidium_core::search::query::parse_query(&query).filters;
+        if !reindex.unwrap_or(false)
+            && (!filters.tags.is_empty()
+                || !filters.titles.is_empty()
+                || !filters.folders.is_empty()
+                || !filters.extensions.is_empty()
+                || !filters.sections.is_empty()
+                || !filters.blocks.is_empty())
+        {
+            return Ok(GuiSearchResponse {
+                response,
+                hybrid_fallback: None,
+                hybrid_status: None,
+            });
+        }
+        let hits = match obsidium_core::hybrid::retrieve(
+            &root,
+            &query,
+            None,
+            &[],
+            16,
+            &settings,
+            reindex.unwrap_or(false),
+        ) {
+            Ok(hits) => hits,
+            Err(error) => {
+                let status = if reindex.unwrap_or(false) {
+                    Some(match error.as_str() {
+                        "indexing" => "indexing",
+                        "not_allowed" => "not_allowed",
+                        _ => "error",
+                    })
+                } else {
+                    None
+                };
+                return Ok(GuiSearchResponse {
+                    response,
+                    hybrid_fallback: Some(true),
+                    hybrid_status: status,
+                });
+            }
+        };
+        let root = match root.canonicalize() {
+            Ok(root) => root,
+            Err(_) => {
+                return Ok(GuiSearchResponse {
+                    response,
+                    hybrid_fallback: Some(true),
+                    hybrid_status: None,
+                })
+            }
+        };
+        let mut worker_results = std::collections::HashMap::new();
+        let mut worker_paths = Vec::new();
+        for hit in hits {
+            let hit = hit.fragment;
+            let relative = std::path::Path::new(&hit.path);
+            if !relative
+                .components()
+                .all(|part| matches!(part, std::path::Component::Normal(_)))
+            {
+                continue;
+            }
+            let Ok(path) = root.join(relative).canonicalize() else {
+                continue;
+            };
+            if !path.starts_with(&root) || !path.is_file() {
+                continue;
+            }
+            let Ok(content) = std::fs::read_to_string(&path) else {
+                continue;
+            };
+            let Some(offset) = hybrid_offset(&content, &hit.text, hit.start, hit.end) else {
+                continue;
+            };
+            let extension = path
+                .extension()
+                .and_then(|part| part.to_str())
+                .unwrap_or_default()
+                .to_owned();
+            let title = path
+                .file_stem()
+                .and_then(|part| part.to_str())
+                .unwrap_or(&hit.title)
+                .to_owned();
+            worker_paths.push(hit.path.clone());
+            worker_results.entry(hit.path).or_insert(SearchResult {
+                path: path.to_string_lossy().into_owned(),
+                score: 0.0,
+                title,
+                extension,
+                snippet: hit.text,
+                match_count: 0,
+                match_offset: offset,
+                heading: None,
+                matched_terms: Vec::new(),
+                matched_tags: Vec::new(),
+            });
+        }
+        let mut native = std::collections::HashMap::new();
+        let native_paths: Vec<String> = response
+            .results
+            .drain(..)
+            .filter_map(|result| {
+                let relative = std::path::Path::new(&result.path)
+                    .strip_prefix(&root)
+                    .ok()?
+                    .to_string_lossy()
+                    .replace('\\', "/");
+                native.insert(relative.clone(), result);
+                Some(relative)
+            })
+            .collect();
+        let (paths, scores) = obsidium_core::hybrid::fuse(&worker_paths, &native_paths);
+        response.results = paths
+            .into_iter()
+            .filter_map(|path| {
+                worker_results
+                    .remove(&path)
+                    .or_else(|| native.remove(&path))
+                    .map(|mut hit| {
+                        hit.score = scores.get(&path).copied().unwrap_or_default() as _;
+                        hit
+                    })
+            })
+            .take(limit.unwrap_or(50))
+            .collect();
+        Ok(GuiSearchResponse {
+            response,
+            hybrid_fallback: Some(false),
+            hybrid_status: if reindex.unwrap_or(false) {
+                Some("ready")
+            } else {
+                None
+            },
+        })
     })
     .await
+}
+
+fn hybrid_offset(content: &str, text: &str, start: usize, end: usize) -> Option<usize> {
+    if start == 0 || end < start || text.trim_end_matches('\n').is_empty() {
+        return None;
+    }
+    let lines: Vec<&str> = content.split_inclusive('\n').collect();
+    if end > lines.len() {
+        return None;
+    }
+    let fragment = lines[start - 1..end].concat().replace("\r\n", "\n");
+    let position = fragment.find(text.trim_end_matches('\n'))?;
+    let prefix = &fragment[..position];
+    let preceding_lines = prefix.bytes().filter(|byte| *byte == b'\n').count();
+    let offset: usize = lines[..start - 1 + preceding_lines]
+        .iter()
+        .map(|line| line.encode_utf16().count())
+        .sum();
+    Some(
+        offset
+            + prefix
+                .rsplit('\n')
+                .next()
+                .unwrap_or_default()
+                .encode_utf16()
+                .count(),
+    )
+}
+
+#[cfg(test)]
+mod hybrid_gui_tests {
+    use super::hybrid_offset;
+
+    #[test]
+    fn finds_fragment_offset_in_utf16_with_crlf_and_emoji() {
+        let content = "Первая 😀\r\nвторая строка\r\nтретья";
+        let expected = "Первая 😀\r\nвторая ".encode_utf16().count();
+        assert_eq!(
+            hybrid_offset(content, "строка\nтретья", 2, 3),
+            Some(expected)
+        );
+        assert_eq!(hybrid_offset(content, "несуществующая", 2, 3), None);
+        assert_eq!(hybrid_offset(content, "строка", 0, 3), None);
+    }
 }
 
 #[tauri::command]

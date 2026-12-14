@@ -120,6 +120,7 @@
     "openTabs": "Open tabs"
   },
   "search": {
+    "hybridFallback": "Hybrid search unavailable; showing normal results.",
     "noResults": "Nothing found",
     "noFolder": "No folder open",
     "noFolderHint": "Open a knowledge base to search",
@@ -296,6 +297,21 @@
       "trash": "Trash",
       "system": "System",
       "shortcuts": "Keyboard shortcuts"
+    },
+    "hybrid": {
+      "title": "Hybrid search",
+      "enable": "Enable hybrid search",
+      "hint": "Requires the local Obsidium worker, EmbeddingGemma 2 Q8 and vault access in workspaces.json. Standard search stays available.",
+      "auto": "Refresh index on search",
+      "idle": "Unload model after idle time, sec.",
+      "index": "Current vault index",
+      "indexing": "Indexing started. Standard search is available.",
+      "not_allowed": "Indexing is not allowed for this vault. Check workspaces.json.",
+      "working": "Indexing…",
+      "ready": "Index updated",
+      "fallback": "Hybrid search unavailable. Using standard search.",
+      "reindex": "Reindex",
+      "idleStatus": "Ready to index"
     },
     "builtins": {
       "section": "Built-in plugins",

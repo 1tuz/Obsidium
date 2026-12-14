@@ -36,7 +36,7 @@ CI строит фильтры по полному diff относительно
 зависимостей; общие CSS, конфигурация и npm-зависимости запускают весь Vitest-набор. Для Rust
 проверяется форматирование и тесты изменённых пакетов; изменения core и Cargo-зависимостей
 проверяют workspace. Новый push отменяет устаревшую проверку. Сборки установщиков запускаются только
-для релиза. Политика macOS ad-hoc подписи описана в [[cross-platform-build]].
+для релиза. Политика подписи macOS описана в [[cross-platform-build]].
 
 Node.js нужен только GitHub Actions для сборки. Пользователю он не нужен: Tauri updater
 скачивает подходящий пакет для платформы из публичного Release.
@@ -56,13 +56,19 @@ https://github.com/1tuz/Obsidium/releases/latest/download/latest.json
 
 ## Публикация релиза
 
-Тег `v*` или ручной запуск на выбранном теге проходит короткий preflight: проверяет CI-результат
-коммита, соответствие версий, ancestry последнего опубликованного тега и наличие ключа updater.
-Windows x64 NSIS, Apple Silicon macOS DMG/updater archive и Ubuntu 24 x64 `.deb` собираются
-параллельно. После успешной сборки всех платформ проверяются установщики, minisign-подписи и
-`latest.json`; только затем создаётся и публикуется релиз. Несколько релизных запусков сериализованы.
-Повторный запуск для уже существующего релиза блокируется, поэтому опубликованные assets не
-перезаписываются. Ручной запуск на ветке остановится до сборки: выбери тег `v*`.
+После слияния в main подготовьте macOS на Apple Silicon с ключом srelens Dev Codesign в Keychain. В чистой рабочей копии с установленными зависимостями выполните из корня проекта следующие команды. HEAD должен совпадать с проверенным commit в fork/main.
+
+```bash
+version="$(node -p "require('./obsidium-app/package.json').version")"
+git fetch fork main --tags
+test "$(git rev-parse HEAD)" = "$(git rev-parse fork/main)" || exit 1
+node scripts/validate-release.mjs "v$version" "$(gh api repos/1tuz/Obsidium/releases/latest --jq .tag_name)" || exit 1
+scripts/prepare-signed-macos.sh || exit 1
+gh release create "v$version" ".artifacts/Obsidium_${version}_aarch64.app.tar.gz" --repo 1tuz/Obsidium --target "$(git rev-parse HEAD)" --draft --title "Obsidium $version" --generate-notes || exit 1
+git tag "v$version" && git push fork "refs/tags/v$version"
+```
+
+Для тега v* GitHub проверяет версии, ancestry, подпись, отпечаток вложенных исполняемых файлов, идентификатор приложения и подписанный идентификатор дерева obsidium-app. Затем собирает DMG, Windows NSIS и Linux deb, подписывает пакеты обновления, проверяет minisign и latest.json. После сверки загруженных файлов публикует черновик. Для повтора после временной ошибки выберите тот же тег в Release all platforms. Опубликованный релиз защищён от перезаписи. Ключ подписи приложения в GitHub не передаётся.
 
 ### Проверка полноты релизного коммита
 

@@ -38,6 +38,9 @@ interface SearchIndexSettings {
   candidatePoolSize: number;
   maxQueryTerms: number;
   synonymGroups: string[][];
+  hybridEnabled?: boolean;
+  hybridAutoIndex?: boolean;
+  hybridIdleSeconds?: number;
 }
 
 interface EditorSettings extends FontSettings {

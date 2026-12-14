@@ -35,7 +35,7 @@ const ARCHIVE_PENALTY: f64 = 0.45;
 pub fn definitions() -> Vec<Value> {
     vec![tool(
         "search_context",
-        "Ограниченная подготовка контекста для ответа: фрагменты заметок с путями, разделами, строками, причинами совпадения и хэшами. Tantivy даёт основной лексический порядок; граф ссылок дополняет свободные места, но не поднимает заметку над прямым совпадением. Это полнотекстовый поиск, не семантический. folder и tags сужают набор, mode=deep дополнительно использует BM25F и Adamic-Adar. Индекс сообщает состояние и число документов. Ответ ограничен maxChars символов JSON; truncated и omitted показывают усечение, hasMore — наличие следующих кандидатов. searchMethod указывает реально использованные лексические, графовые и BM25F-сигналы. hash пригоден для expectedHash при последующей правке.",
+        "Ограниченная подготовка контекста для ответа: фрагменты заметок с путями, разделами, строками, причинами совпадения и хэшами. Tantivy даёт основной лексический порядок; граф ссылок дополняет свободные места, но не поднимает заметку над прямым совпадением. По умолчанию поиск лексический; mode=hybrid включает гибридный поиск при наличии настроенного индекса. folder и tags сужают набор, mode=deep дополнительно использует BM25F и Adamic-Adar. Индекс сообщает состояние и число документов. Ответ ограничен maxChars символов JSON; truncated и omitted показывают усечение, hasMore — наличие следующих кандидатов. searchMethod указывает реально использованные лексические, графовые и BM25F-сигналы. hash пригоден для expectedHash при последующей правке.",
         json!({
             "query": { "type": "string", "description": "Поисковый запрос: слова, которые должны встретиться в заметке" },
             "workspace": workspace_property(),
@@ -53,7 +53,9 @@ pub fn definitions() -> Vec<Value> {
             "limit": { "type": "integer", "minimum": 1, "maximum": MAX_LIMIT, "description": "Сколько заметок вернуть, по умолчанию 8, максимум 20" },
             "maxChars": { "type": "integer", "minimum": MIN_MAX_CHARS, "maximum": MAX_MAX_CHARS, "description": "Предел размера results в символах JSON, по умолчанию 12000, от 2000 до 40000" },
             "graphDepth": { "type": "integer", "minimum": 0, "maximum": MAX_GRAPH_DEPTH, "description": "Глубина обхода графа ссылок от 0 до 2, по умолчанию 1; 0 отключает соседей" },
-            "mode": { "type": "string", "enum": ["fast", "deep"], "description": "fast — только поиск и граф, deep — ещё BM25F и Adamic-Adar для лучших заметок" },
+            "mode": { "type": "string", "enum": ["fast", "deep", "hybrid"], "description": "fast — поиск и граф, deep — также BM25F и Adamic-Adar, hybrid — гибридный поиск" },
+            "neighbors": { "type": "boolean", "description": "Добавить соседние фрагменты в режиме hybrid" },
+            "reindex": { "type": "boolean", "description": "Обновить гибридный индекс перед поиском" },
         }),
         &["query"],
     )]
@@ -70,6 +72,7 @@ pub fn call(core: &Core, name: &str, arguments: &Value) -> Option<Result<Value, 
 enum Mode {
     Fast,
     Deep,
+    Hybrid,
 }
 
 impl Mode {
@@ -80,7 +83,8 @@ impl Mode {
         {
             None | Some("fast") => Ok(Self::Fast),
             Some("deep") => Ok(Self::Deep),
-            Some(other) => Err(format!("Режим «{other}» неизвестен: fast или deep")),
+            Some("hybrid") => Ok(Self::Hybrid),
+            Some(other) => Err(format!("Режим «{other}» неизвестен: fast, deep или hybrid")),
         }
     }
 
@@ -88,6 +92,7 @@ impl Mode {
         match self {
             Self::Fast => "fast",
             Self::Deep => "deep",
+            Self::Hybrid => "hybrid",
         }
     }
 }
@@ -178,6 +183,11 @@ fn search_context(core: &Core, arguments: &Value) -> Result<Value, String> {
         MAX_GRAPH_DEPTH,
     );
     let mode = Mode::parse(arguments)?;
+    let neighbors = super::flag(arguments, "neighbors", false);
+    let reindex = super::flag(arguments, "reindex", false);
+    if mode != Mode::Hybrid && (neighbors || reindex) {
+        return Err("neighbors и reindex доступны только в режиме hybrid".to_owned());
+    }
     let seeds = seed_notes(core, &vault, arguments)?;
     let workspace = vault.root.to_string_lossy().into_owned();
     let config = core.settings.get_config();
@@ -365,11 +375,72 @@ fn search_context(core: &Core, arguments: &Value) -> Result<Value, String> {
             .then_with(|| left.path.cmp(&right.path))
     });
 
+    let mut hybrid_hits = HashMap::new();
+    let mut hybrid_scores = None;
+    let mut hybrid_fallback = None;
+    if mode == Mode::Hybrid {
+        match crate::hybrid::retrieve(
+            &vault.root,
+            &query,
+            folder.as_deref(),
+            &tags,
+            16,
+            &config.search,
+            reindex,
+        ) {
+            Ok(hits) => {
+                let mut worker = Vec::new();
+                for hit in hits {
+                    let Ok(path) = vault.note_path(&hit.path) else {
+                        continue;
+                    };
+                    let relative = vault.relative(&path);
+                    if relative != hit.path
+                        || !folder
+                            .as_deref()
+                            .is_none_or(|value| in_folder(&relative, value))
+                        || matched_tags_for(&path, &[], &tags).is_none()
+                    {
+                        continue;
+                    }
+                    let Ok(snapshot) = read_file_snapshot_impl(&path) else {
+                        continue;
+                    };
+                    if !valid_excerpt(&snapshot.content, &hit.text, hit.start, hit.end) {
+                        continue;
+                    }
+                    let position = ensure(&mut candidates, &mut index, path);
+                    if !hybrid_hits.contains_key(&position) {
+                        worker.push(relative);
+                        hybrid_hits.insert(position, hit);
+                    }
+                }
+                let native = ordered
+                    .iter()
+                    .map(|position| vault.relative(&candidates[*position].path))
+                    .collect::<Vec<_>>();
+                let (fused, scores) = crate::hybrid::fuse(&worker, &native);
+                hybrid_scores = Some(scores);
+                let positions = candidates
+                    .iter()
+                    .enumerate()
+                    .map(|(position, candidate)| (vault.relative(&candidate.path), position))
+                    .collect::<HashMap<_, _>>();
+                ordered = fused
+                    .iter()
+                    .filter_map(|path| positions.get(path).copied())
+                    .collect();
+            }
+            Err(error) => hybrid_fallback = Some(error),
+        }
+    }
+
     let mut results = Vec::<Value>::new();
     let mut omitted = 0usize;
     let mut has_more = false;
     let mut seen_excerpts = HashSet::<String>::new();
     let mut included_notes = 0usize;
+    let mut pending_neighbors = Vec::new();
     for position in &ordered {
         if included_notes >= size {
             has_more = true;
@@ -379,6 +450,46 @@ fn search_context(core: &Core, arguments: &Value) -> Result<Value, String> {
         let Ok(snapshot) = read_file_snapshot_impl(&candidate.path) else {
             continue;
         };
+        if let Some(hit) = hybrid_hits.get(position) {
+            if valid_excerpt(&snapshot.content, &hit.text, hit.start, hit.end) {
+                let relative = vault.relative(&candidate.path);
+                let value = json!({
+                    "path": relative, "heading": hit.title,
+                    "lineStart": hit.start, "lineEnd": hit.end, "excerpt": hit.text,
+                    "hash": snapshot.hash, "reasons": ["hybrid"], "signals": {"hybrid": true},
+                    "score": round(hybrid_scores.as_ref().and_then(|scores| scores.get(&relative)).copied().unwrap_or(0.0)),
+                });
+                results.push(value);
+                if json_chars(&results)? > max_chars {
+                    results.pop();
+                    omitted += 1;
+                } else {
+                    let result_index = results.len() - 1;
+                    included_notes += 1;
+                    seen_excerpts.insert(hit.text.clone());
+                    if neighbors {
+                        for (key, neighbor) in [("before", &hit.before), ("after", &hit.after)] {
+                            if let Some(neighbor) = neighbor {
+                                if neighbor.path == relative
+                                    && valid_excerpt(
+                                        &snapshot.content,
+                                        &neighbor.text,
+                                        neighbor.start,
+                                        neighbor.end,
+                                    )
+                                {
+                                    pending_neighbors.push((result_index, key, json!({
+                                        "path": relative, "title": neighbor.title, "text": neighbor.text,
+                                        "start": neighbor.start, "end": neighbor.end,
+                                    })));
+                                }
+                            }
+                        }
+                    }
+                }
+                continue;
+            }
+        }
         let found = excerpt::fragments(&snapshot.content, &terms, FRAGMENTS_PER_NOTE);
         if found.is_empty() {
             continue;
@@ -388,12 +499,17 @@ fn search_context(core: &Core, arguments: &Value) -> Result<Value, String> {
             if seen_excerpts.contains(&fragment.excerpt) {
                 continue;
             }
-            let value = fragment_value(&vault, candidate, &fragment, &snapshot.hash, &terms);
+            let mut value = fragment_value(&vault, candidate, &fragment, &snapshot.hash, &terms);
+            if let Some(scores) = &hybrid_scores {
+                value["score"] = json!(round(
+                    scores
+                        .get(&vault.relative(&candidate.path))
+                        .copied()
+                        .unwrap_or(0.0)
+                ));
+            }
             results.push(value);
-            let chars = serde_json::to_string(&results)
-                .map_err(|error| error.to_string())?
-                .chars()
-                .count();
+            let chars = json_chars(&results)?;
             if chars > max_chars {
                 results.pop();
                 omitted += 1;
@@ -406,10 +522,8 @@ fn search_context(core: &Core, arguments: &Value) -> Result<Value, String> {
             included_notes += 1;
         }
     }
-    let used = serde_json::to_string(&results)
-        .map_err(|error| error.to_string())?
-        .chars()
-        .count();
+    omitted += add_neighbors(&mut results, pending_neighbors, max_chars)?;
+    let used = json_chars(&results)?;
     let mut search_methods = vec!["tantivy"];
     if bm25f_used {
         search_methods.push("bm25f");
@@ -420,9 +534,12 @@ fn search_context(core: &Core, arguments: &Value) -> Result<Value, String> {
     if graph_used {
         search_methods.push("graph");
     }
+    if mode == Mode::Hybrid && hybrid_fallback.is_none() {
+        search_methods.push("hybrid");
+    }
     let search_method = search_methods.join("+");
 
-    Ok(json!({
+    let mut response = json!({
         "indexing": indexing,
         "indexStatus": index_status,
         "searchMethod": search_method,
@@ -440,7 +557,51 @@ fn search_context(core: &Core, arguments: &Value) -> Result<Value, String> {
             "maxChars": max_chars,
             "usedChars": used,
         },
-    }))
+    });
+    if hybrid_scores.is_some() {
+        response["scoreMethod"] = json!("hybrid-rrf");
+    }
+    if let Some(error) = hybrid_fallback {
+        response["hybridFallback"] = json!(error);
+    }
+    Ok(response)
+}
+
+fn json_chars(results: &[Value]) -> Result<usize, String> {
+    serde_json::to_string(results)
+        .map(|value| value.chars().count())
+        .map_err(|error| error.to_string())
+}
+
+fn add_neighbors(
+    results: &mut [Value],
+    pending: Vec<(usize, &str, Value)>,
+    max_chars: usize,
+) -> Result<usize, String> {
+    let mut omitted = 0;
+    for (index, key, value) in pending {
+        results[index][key] = value;
+        if json_chars(results)? > max_chars {
+            results[index]
+                .as_object_mut()
+                .expect("result is an object")
+                .remove(key);
+            omitted += 1;
+        }
+    }
+    Ok(omitted)
+}
+
+fn valid_excerpt(content: &str, text: &str, start: usize, end: usize) -> bool {
+    if start == 0 || end < start {
+        return false;
+    }
+    let lines = content.lines().collect::<Vec<_>>();
+    end <= lines.len()
+        && lines[start - 1..end]
+            .join("\n")
+            .contains(text.trim_end_matches('\n'))
+        && !text.is_empty()
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -778,6 +939,60 @@ fn round(value: f64) -> f64 {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn hybrid_scores_and_neighbors_respect_budget() {
+        let worker = ["a", "b"].map(String::from);
+        let native = ["b", "c"].map(String::from);
+        let (_, scores) = crate::hybrid::fuse(&worker, &native);
+        assert!((scores["b"] - (2.0 / 7.0 + 1.0 / 6.0)).abs() < 1e-10);
+        for budget in [4000, 6000] {
+            let mut results = vec![
+                serde_json::json!({"path": "a", "excerpt": "x".repeat(1800)}),
+                serde_json::json!({"path": "b", "excerpt": "y".repeat(1800)}),
+            ];
+            let pending = vec![(0, "before", serde_json::json!({"text": "z".repeat(3000)}))];
+            assert_eq!(
+                super::add_neighbors(&mut results, pending, budget).unwrap(),
+                1
+            );
+            assert_eq!(results.len(), 2);
+            assert!(results[0].get("before").is_none());
+            assert!(super::json_chars(&results).unwrap() <= budget);
+            let small = vec![(0, "after", serde_json::json!({"text": "nearby"}))];
+            assert_eq!(
+                super::add_neighbors(&mut results, small, budget).unwrap(),
+                0
+            );
+            assert!(results[0].get("after").is_some());
+        }
+    }
+
+    #[test]
+    fn hybrid_excerpt_requires_current_exact_lines() {
+        assert!(super::valid_excerpt(
+            "one\ntwo\nthree\n",
+            "two\nthree",
+            2,
+            3
+        ));
+        assert!(!super::valid_excerpt("one\nchanged\n", "two", 2, 2));
+        assert!(super::valid_excerpt("one\ntwo words\n", "wo wo", 2, 2));
+        assert!(!super::valid_excerpt("one\n", "one", 0, 1));
+        assert!(!super::valid_excerpt("one\n", "one", 1, 2));
+    }
+
+    #[test]
+    fn hybrid_mode_is_explicit() {
+        assert!(matches!(
+            super::Mode::parse(&serde_json::json!({})),
+            Ok(super::Mode::Fast)
+        ));
+        assert!(matches!(
+            super::Mode::parse(&serde_json::json!({"mode": "hybrid"})),
+            Ok(super::Mode::Hybrid)
+        ));
+    }
+
     use super::call as dispatch;
     use crate::app_core::{Core, EventSink};
     use crate::search::models::SearchIndexState;
@@ -836,6 +1051,39 @@ mod tests {
             .iter()
             .map(|item| item["path"].as_str().unwrap().to_owned())
             .collect()
+    }
+
+    #[test]
+    fn hybrid_unavailable_falls_back_to_native_results() {
+        let (_directory, core, _root) = fixture(&[("Example.md", "# Example\n\nneedle here\n")]);
+        let answer = call(
+            &core,
+            "search_context",
+            &json!({"query": "needle", "mode": "hybrid", "graphDepth": 0}),
+        )
+        .unwrap();
+        assert_eq!(answer["searchMethod"], "tantivy");
+        assert!(answer["hybridFallback"].is_string());
+        assert_eq!(answer["results"][0]["path"], "Example.md");
+        let _ = core.shutdown();
+    }
+
+    #[test]
+    fn hybrid_options_require_hybrid_mode() {
+        let (_directory, core, _root) = fixture(&[]);
+        assert!(call(
+            &core,
+            "search_context",
+            &json!({"query": "needle", "neighbors": true})
+        )
+        .is_err());
+        assert!(call(
+            &core,
+            "search_context",
+            &json!({"query": "needle", "mode": "deep", "reindex": true})
+        )
+        .is_err());
+        let _ = core.shutdown();
     }
 
     #[test]

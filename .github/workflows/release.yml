@@ -45,13 +45,19 @@ jobs:
       - name: Check release contract tests
         run: node --test scripts/release-contract.test.mjs
 
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 26
+      - name: Test optional local search without weights
+        run: node --test obsidium-app/hybrid/worker-check.ts
+
       - name: Require a new descendant release tag
         run: |
           if [[ "$RELEASE_TYPE" != "tag" ]]; then
             echo "Select an existing v* tag in the manual workflow picker." >&2
             exit 1
           fi
-          if gh api "repos/${GITHUB_REPOSITORY}/releases/tags/${RELEASE_TAG}" >/dev/null 2>&1; then
+          if [[ "$(gh api "repos/${GITHUB_REPOSITORY}/releases/tags/${RELEASE_TAG}" --jq .draft 2>/dev/null || true)" == false ]]; then
             echo "Release ${RELEASE_TAG} already exists; published releases are immutable." >&2
             exit 1
           fi
@@ -85,10 +91,6 @@ jobs:
             runner: windows-latest
             target: x86_64-pc-windows-msvc
             bundles: nsis
-          - platform: macOS
-            runner: macos-15
-            target: aarch64-apple-darwin
-            bundles: app,dmg
           - platform: Linux
             runner: ubuntu-24.04
             target: x86_64-unknown-linux-gnu
@@ -135,7 +137,6 @@ jobs:
       - name: Build installer and updater bundle
         working-directory: obsidium-app
         env:
-          APPLE_SIGNING_IDENTITY: '-'
           TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
           TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
         run: npm run tauri -- build --features updater --bundles ${{ matrix.bundles }} --target ${{ matrix.target }}
@@ -160,9 +161,65 @@ jobs:
           if-no-files-found: error
           retention-days: 3
 
+  macos:
+    name: Verify signed macOS app and build installer
+    needs: preflight
+    runs-on: macos-15
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: obsidium-app/package-lock.json
+
+      - name: Fetch signed app from the draft for this commit
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          version="${GITHUB_REF_NAME#v}"
+          asset="Obsidium_${version}_aarch64.app.tar.gz"
+          mkdir -p .artifacts/mac/image
+          cd .artifacts/mac
+          id="$(gh api "repos/$GITHUB_REPOSITORY/releases?per_page=100" |
+            jq -er --arg tag "$GITHUB_REF_NAME" --arg commit "$GITHUB_SHA" --arg name "$asset" '
+              .[] | select(.draft and .tag_name == $tag and .target_commitish == $commit)
+              | .assets[] | select(.name == $name) | .id')"
+          gh api -H 'Accept: application/octet-stream' "repos/$GITHUB_REPOSITORY/releases/assets/$id" > Obsidium.app.tar.gz
+          tar -xzf Obsidium.app.tar.gz -C image
+          cd ../..
+          scripts/macos-signing-verify-bundle.sh .artifacts/mac/image/Obsidium.app "$version"
+          cd .artifacts/mac
+          test "$(ls -A image)" = "Obsidium.app"
+          ln -s /Applications image/Applications
+          hdiutil create -quiet -volname Obsidium -srcfolder image -format UDZO "Obsidium_${version}_aarch64.dmg"
+
+      - name: Install updater signing tool
+        working-directory: obsidium-app
+        run: npm ci
+
+      - name: Sign verified updater archive
+        working-directory: obsidium-app
+        env:
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+        run: npm run tauri -- signer sign ../.artifacts/mac/Obsidium.app.tar.gz
+
+      - name: Collect macOS assets
+        run: node scripts/prepare-release-assets.mjs collect macos "${GITHUB_REF_NAME#v}" .artifacts/mac .artifacts/release-assets
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: release-macOS
+          path: .artifacts/release-assets/*
+          if-no-files-found: error
+          retention-days: 3
+
   publish:
     name: Verify and publish complete release
-    needs: [preflight, build]
+    needs: [preflight, build, macos]
     runs-on: ubuntu-24.04
     permissions:
       contents: write
@@ -210,15 +267,24 @@ jobs:
             }
           '
 
-      - name: Create draft with all platform assets
+      - name: Publish verified assets from the draft
         env:
           GH_TOKEN: ${{ github.token }}
           RELEASE_TAG: ${{ github.ref_name }}
-          RELEASE_VERSION: ${{ github.ref_name }}
+          GH_REPO: ${{ github.repository }}
         run: |
-          gh release create "$RELEASE_TAG" .artifacts/release-assets/* \
-            --repo "$GITHUB_REPOSITORY" \
-            --draft \
-            --title "Obsidium ${RELEASE_TAG#v}" \
-            --generate-notes
+          test "$(gh release view "$RELEASE_TAG" --json isDraft --jq '.isDraft')" = true
+          gh release upload "$RELEASE_TAG" .artifacts/release-assets/* --clobber
+          gh release view "$RELEASE_TAG" --json assets > "$RUNNER_TEMP/assets.json"
+          node --input-type=module - "$RUNNER_TEMP/assets.json" <<'NODE'
+          import assert from 'node:assert/strict';
+          import { readFileSync, readdirSync } from 'node:fs';
+          import { createHash } from 'node:crypto';
+          const dir = '.artifacts/release-assets';
+          const { assets } = JSON.parse(readFileSync(process.argv[2]));
+          assert.deepEqual(assets.map(a => a.name).sort(), readdirSync(dir).sort());
+          for (const { name, digest } of assets) {
+            assert.equal(digest, 'sha256:' + createHash('sha256').update(readFileSync(dir + '/' + name)).digest('hex'));
+          }
+          NODE
           gh release edit "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --draft=false --latest

@@ -62,7 +62,8 @@ impl SettingsManager {
         self.current_config.read().unwrap().clone()
     }
 
-    pub fn update_config(&self, new_config: AppConfig) -> Result<(), String> {
+    pub fn update_config(&self, mut new_config: AppConfig) -> Result<(), String> {
+        new_config.search.hybrid_idle_seconds = new_config.search.hybrid_idle_seconds.clamp(5, 600);
         write_config(&self.config_path, &new_config)?;
         *self.current_config.write().unwrap() = new_config;
         Ok(())
@@ -71,6 +72,7 @@ impl SettingsManager {
 
 fn parse(content: &str) -> Result<AppConfig, serde_json::Error> {
     let mut config: AppConfig = serde_json::from_str(content)?;
+    config.search.hybrid_idle_seconds = config.search.hybrid_idle_seconds.clamp(5, 600);
     if !SAVE_INTERVALS.contains(&config.editor.save_debounce_ms) {
         config.editor.save_debounce_ms = AppConfig::default().editor.save_debounce_ms;
     }

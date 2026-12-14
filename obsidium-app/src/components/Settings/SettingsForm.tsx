@@ -57,7 +57,7 @@ export function SettingsForm({
       content = <EditorSection config={config} onChange={onChange} />;
       break;
     case 'builtins':
-      content = <BuiltinsSection config={config} onChange={onChange} />;
+      content = <BuiltinsSection config={config} onChange={onChange} workspacePath={workspacePath} />;
       break;
     case 'reader':
       content = <ReaderSection config={config} onChange={onChange} />;

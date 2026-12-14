@@ -4,8 +4,8 @@ const HELP: &str = r#"Obsidium CLI — тонкий клиент инструм�
   obsidium [--workspace PATH] [--json] [--compact] <команда> [аргументы]
 
 Команды:
-  context search "запрос" [--folder F] [--tags a,b] [--limit N] [--max-chars N]
-                        [--graph-depth N] [--seeds A,B] [--deep]
+  context search "запрос"|- [--folder F] [--tags a,b] [--limit N] [--max-chars N]
+                        [--graph-depth N] [--seeds A,B] [--deep | --hybrid [--neighbors] [--reindex]]
   context connections "тема" | --notes A,B [--depth N] [--limit N]
   knowledge review [--folder F] [--tags a,b] [--checks LIST] [--stale-days N]
                    [--offset N] [--limit N]
@@ -59,6 +59,10 @@ const HELP: &str = r#"Obsidium CLI — тонкий клиент инструм�
   --max-chars N      бюджет ответа search_context в символах
   --graph-depth N    глубина обхода связей в search_context, 0..2
   --deep             режим deep: дополнительное ранжирование через BM25F и Adamic-Adar
+  --hybrid           гибридный поиск (если включён в настройках)
+  --neighbors        соседние фрагменты для --hybrid
+  --reindex          запустить обновление индекса в фоне
+  context search -   прочитать запрос из stdin (UTF-8, до 8192 байт)
   --seeds A,B        исходные заметки для search_context
   --version-name N   название версии в истории заметки
   --kind K           вид связи: wiki, parent, related, depends_on, blocks

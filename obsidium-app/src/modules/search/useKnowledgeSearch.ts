@@ -28,6 +28,7 @@ export function useKnowledgeSearch({
   const [results, setResults] = useState<SearchResult[]>([]);
   const [queryTerms, setQueryTerms] = useState<string[]>([]);
   const [failed, setFailed] = useState(false);
+  const [hybridFallback, setHybridFallback] = useState(false);
 
   useEffect(() => {
     workspaceGenerationRef.current += 1;
@@ -36,6 +37,7 @@ export function useKnowledgeSearch({
     setResults([]);
     setQueryTerms([]);
     setFailed(false);
+    setHybridFallback(false);
   }, [workspacePath]);
 
   useEffect(() => {
@@ -73,6 +75,7 @@ export function useKnowledgeSearch({
     try {
       const response = await searchKnowledgeBase(workspace, value);
       if (requestId !== searchRequestRef.current) return;
+      setHybridFallback(response.hybridFallback ?? false);
       setResults(response.results);
       setQueryTerms(response.queryTerms);
       setStatus(response.status);
@@ -96,6 +99,7 @@ export function useKnowledgeSearch({
       setResults([]);
       setQueryTerms([]);
       setFailed(false);
+      setHybridFallback(false);
       return;
     }
     const timeout = window.setTimeout(() => void runSearch(requestId, workspacePath, value), 70);
@@ -109,5 +113,5 @@ export function useKnowledgeSearch({
     workspacePath,
   ]);
 
-  return { failed, queryTerms, results, status };
+  return { failed, hybridFallback, queryTerms, results, status };
 }

@@ -43,6 +43,8 @@ The history panel shown on the right records how a note changed and where each e
 
 Global search is backed by a local full-text index and returns matching notes as you type. Every result includes surrounding text, so you can judge a match before opening it; keyboard navigation makes it practical to move through a long result list quickly. Search indexes are maintained separately for each vault and updated when files change, including changes made by another editor.
 
+The optional [hybrid search module](obsidium-app/hybrid/README.md) combines full-text, fuzzy and local embedding search. Install the worker and weights separately, then enable it for selected vaults. CLI and MCP can use it with the editor closed.
+
 ![Full-text search across an Obsidium vault](assets/screenshots/global-search.jpg)
 
 For a narrower task, search inside the current note highlights matches without leaving the editor. Obsidium also indexes typed frontmatter fields, which lets live queries filter and organize notes by structured metadata rather than text alone.

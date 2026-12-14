@@ -23,6 +23,8 @@ export interface SearchResult {
 }
 
 export interface SearchResponse {
+  hybridFallback?: boolean;
+  hybridStatus?: 'indexing' | 'ready' | 'not_allowed' | 'error';
   queryTerms: string[];
   results: SearchResult[];
   status: SearchIndexStatus;
