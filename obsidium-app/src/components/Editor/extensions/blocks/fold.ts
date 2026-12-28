@@ -60,21 +60,33 @@ export function blockFoldRange(state: EditorState, lineStart: number): FoldRange
 interface FoldMarkerState {
   pos: number;
   folded: boolean;
+  top: number;
 }
 
 const MARKER_HIT_SLOP = 4;
 
-function foldMarkerStates(view: EditorView): FoldMarkerState[] {
+function foldMarkerStates(view: EditorView, screenTop: (pos: number) => number | null): FoldMarkerState[] {
   const states: FoldMarkerState[] = [];
-  for (const block of scanDocument(view.state.doc)) {
+  const blocks = scanDocument(view.state.doc);
+  const visibleRanges = view.visibleRanges;
+  let visibleIndex = 0;
+  for (let index = 0; index < blocks.length; index += 1) {
+    const block = blocks[index]!;
     if (block.kind !== 'heading' && block.kind !== 'callout' && block.kind !== 'code') continue;
-    const range = blockFoldRange(view.state, block.from);
+    while (visibleIndex < visibleRanges.length && visibleRanges[visibleIndex]!.to < block.from) visibleIndex += 1;
+    const visible = visibleRanges[visibleIndex];
+    if (!visible) break;
+    if (block.from < visible.from) continue;
+    const top = screenTop(block.from);
+    if (top === null) continue;
+    const range = block.kind === 'heading' ? headingFoldRange(blocks, index)
+      : block.kind === 'callout' ? calloutFoldRange(block) : codeFoldRange(block);
     if (!range) continue;
     let folded = false;
     foldedRanges(view.state).between(range.from, range.to, (foldFrom, foldTo) => {
       if (foldFrom <= range.from && foldTo >= range.to) folded = true;
     });
-    states.push({ pos: block.from, folded });
+    states.push({ pos: block.from, folded, top });
   }
   return states;
 }
@@ -103,19 +115,14 @@ class FoldMarkerLayer {
     const paddingTop = parseFloat(getComputedStyle(scroller).paddingTop) || 0;
     const layerRect = this.layer.getBoundingClientRect();
     const contentLeft = this.view.contentDOM.getBoundingClientRect().left;
-    const states = foldMarkerStates(this.view);
+    const screenTopAt = (pos: number) => scrollerRect.top - scroller.scrollTop + paddingTop + this.view.lineBlockAt(pos).top;
+    const states = foldMarkerStates(this.view, (pos) => {
+      const top = screenTopAt(pos);
+      return top >= scrollerRect.top - MARKER_HIT_SLOP && top <= scrollerRect.bottom ? top : null;
+    });
     const seen = new Set<number>();
     for (const state of states) {
-      const screenTop = scrollerRect.top - scroller.scrollTop + paddingTop + this.view.lineBlockAt(state.pos).top;
-      const visible = screenTop >= scrollerRect.top - MARKER_HIT_SLOP && screenTop <= scrollerRect.bottom;
       let button = this.buttons.get(state.pos);
-      if (!visible) {
-        if (button) {
-          button.remove();
-          this.buttons.delete(state.pos);
-        }
-        continue;
-      }
       if (!button) {
         button = document.createElement('button');
         button.type = 'button';
@@ -132,7 +139,7 @@ class FoldMarkerLayer {
       button.dataset.blockFrom = String(state.pos);
       button.dataset.folded = foldedFlag;
       button.setAttribute('aria-label', state.folded ? t('blocks.unfold') : t('blocks.fold'));
-      button.style.top = `${screenTop - layerRect.top}px`;
+      button.style.top = `${state.top - layerRect.top}px`;
       button.style.left = `${contentLeft - layerRect.left}px`;
     }
     for (const [pos, button] of this.buttons) {

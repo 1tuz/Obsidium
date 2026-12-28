@@ -1,4 +1,4 @@
-import { type Extension, RangeSet, StateField, type Range } from '@codemirror/state';
+import { type Extension, RangeSet, StateField, type Range, type Text } from '@codemirror/state';
 import { Decoration, DecorationSet, EditorView, WidgetType, ViewPlugin, type ViewUpdate } from '@codemirror/view';
 import { t } from '../../../../i18n';
 import type { MenuItem } from '../../../Common/Menu';
@@ -101,18 +101,46 @@ function buildDecorations(source: string, regions: readonly SyncRegion[]): Range
   return decorations;
 }
 
-const decorationsField = StateField.define<DecorationSet>({
+interface SyncedState {
+  candidate: boolean;
+  regions: readonly SyncRegion[];
+  decorations: DecorationSet;
+}
+
+const SYNC_MARKER = 'obsidium-sync:';
+
+function containsMarker(doc: Text): boolean {
+  const lines = doc.iterLines();
+  while (!lines.next().done) {
+    if (lines.value.includes(SYNC_MARKER)) return true;
+  }
+  return false;
+}
+
+function readSyncedState(doc: Text): SyncedState {
+  const source = doc.toString();
+  const candidate = source.includes(SYNC_MARKER);
+  const regions = candidate ? parseSyncRegions(source) : [];
+  const decorations = buildDecorations(source, regions);
+  return { candidate, regions, decorations: decorations.length ? RangeSet.of(decorations, true) : Decoration.none };
+}
+
+const decorationsField = StateField.define<SyncedState>({
   create(state) {
-    const source = state.doc.toString();
-    const decorations = buildDecorations(source, parseSyncRegions(source));
-    return decorations.length ? RangeSet.of(decorations, true) : Decoration.none;
+    return containsMarker(state.doc) ? readSyncedState(state.doc) : { candidate: false, regions: [], decorations: Decoration.none };
   },
-  update(_value, transaction) {
-    if (!transaction.docChanged) return Decoration.none;
-    const source = transaction.state.doc.toString();
-    const decorations = buildDecorations(source, parseSyncRegions(source));
-    return decorations.length ? RangeSet.of(decorations, true) : Decoration.none;
+  update(value, transaction) {
+    if (!transaction.docChanged) return value;
+    let candidate = value.candidate;
+    if (!candidate) transaction.changes.iterChangedRanges((_fromA, _toA, fromB, toB) => {
+      const doc = transaction.state.doc;
+      const from = Math.max(0, fromB - SYNC_MARKER.length + 1);
+      const to = Math.min(doc.length, toB + SYNC_MARKER.length - 1);
+      if (doc.sliceString(from, to).includes(SYNC_MARKER)) candidate = true;
+    });
+    return candidate ? readSyncedState(transaction.state.doc) : value;
   },
+  provide: (field) => EditorView.decorations.from(field, (value) => value.decorations),
 });
 
 export function syncedExtension(options: SyncedExtensionOptions): Extension {
@@ -128,6 +156,7 @@ export function syncedExtension(options: SyncedExtensionOptions): Extension {
 
     update(update: ViewUpdate): void {
       if (!update.docChanged || this.applying || replacingViews.has(this.view)) return;
+      if (!update.state.field(decorationsField, false)?.regions.length) return;
       void this.handleDocChange();
     }
 
@@ -140,8 +169,7 @@ export function syncedExtension(options: SyncedExtensionOptions): Extension {
     }
 
     private async applyStoreRegions(): Promise<void> {
-      const source = this.view.state.doc.toString();
-      const regions = parseSyncRegions(source);
+      const regions = this.view.state.field(decorationsField, false)?.regions ?? [];
       for (const region of regions) {
         const record = getSyncedBlock(region.id);
         if (!record) continue;
@@ -158,8 +186,7 @@ export function syncedExtension(options: SyncedExtensionOptions): Extension {
 
     private async handleDocChange(): Promise<void> {
       await ensureSyncedLoaded();
-      const source = this.view.state.doc.toString();
-      const regions = parseSyncRegions(source);
+      const regions = this.view.state.field(decorationsField, false)?.regions ?? [];
       if (regions.length === 0) return;
       const authorPath = options.path();
       for (const region of regions) {
