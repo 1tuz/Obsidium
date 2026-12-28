@@ -18,7 +18,7 @@
 | `nightly-tests.yml` | Расписание `23:00 UTC`, `workflow_dispatch` | Полный `npm test`, сборка фронта, `cargo test --workspace`, тесты установщиков, бюджет производительности, компиляция под macOS и Windows |
 | `release.yml` | push тега `v*`, `workflow_dispatch` (только существующий тег) | Preflight-проверки, сборка Windows/macOS/Ubuntu, подпись обновлений, публикация релиза |
 | `build-macos-app.yml` | `workflow_dispatch` | Быстрый артефакт `.app` для проверки без релиза |
-| `sync-upstream.yml` | Расписание `06:23 UTC`, `workflow_dispatch` | Перенос ядра из upstream, PR при успехе, задача при конфликте ([[upstream-sync]]) |
+| `sync-upstream.yml` | Расписание `06:23 UTC`, `workflow_dispatch` | Сверка ядра Aquilum, сводка и полные списки изменений для ручного переноса ([[upstream-sync]]) |
 
 Дублирующих конвейеров нет: `release.yml` не повторяет проверки `ci.yml`, он делает только то, чего
 в push-прогоне быть не может — проверку релизного контракта, подпись и публикацию.

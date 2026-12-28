@@ -450,10 +450,9 @@ nightly. Описать в [[ci-pipelines]].
 
 `dorny/paths-filter@v4`, `Swatinem/rust-cache@v2`, `dtolnay/rust-toolchain@stable` подключены
 изменяемыми тегами, в том числе в workflow с `contents: write` (автомерж, релиз).
-`sync-upstream.yml` держит `actions: write` и `issues: write`.
 
 **Что сделать.** Закрепить сторонние actions по SHA с комментарием-версией (директива для
-Dependabot), проверить, какие права `sync-upstream.yml` действительно нужны.
+Dependabot).
 
 ## TD-31. Файлы с несколькими ответственностями
 

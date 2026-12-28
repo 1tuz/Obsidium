@@ -359,16 +359,16 @@ test('the strict YAML parser rejects duplicate keys in filters and workflows', (
   }
 });
 
-test('upstream conflicts stay visible when GitHub Issues cannot record the manual port', () => {
+test('upstream review reports changes without writing to GitHub', () => {
   const sync = readFileSync(join(REPO, '.github/workflows/sync-upstream.yml'), 'utf8');
-  const conflict = sync.match(/title='Upstream core sync needs a manual port'[\s\S]*?exit 0/u);
-  assert.ok(conflict, 'upstream conflict reporting branch is missing');
-  assert.match(conflict[0], /cat issue\.md[\s\S]*>> "\$GITHUB_STEP_SUMMARY"/u);
-  assert.match(conflict[0], /if ! issue_number="\$\(gh issue list/u);
-  assert.match(conflict[0], /Unable to check for an existing tracking issue[\s\S]*?exit 1/u);
-  assert.match(conflict[0], /if ! gh issue comment[\s\S]*?exit 1/u);
-  assert.match(conflict[0], /if ! gh issue create[\s\S]*?GitHub Issues may be disabled or unavailable[\s\S]*?exit 1/u);
-  assert.match(conflict[0], /manual port; details are in the tracking issue and step summary/u);
+  assert.match(sync, /contents: read/u);
+  assert.match(sync, /git merge-base --is-ancestor/u);
+  assert.match(sync, /git diff --name-status --find-renames/u);
+  assert.match(sync, /git log --format=/u);
+  assert.match(sync, /GITHUB_STEP_SUMMARY/u);
+  assert.match(sync, /actions\/upload-artifact@v\d+/u);
+  assert.doesNotMatch(sync, /git (?:apply|commit|push|switch)|gh (?:issue|pr|workflow)/u);
+  assert.doesNotMatch(sync, /(?:issues|pull-requests|actions): write/u);
 });
 
 test('editing the routing helper re-runs the workflow checks', () => {
