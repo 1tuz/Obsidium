@@ -260,7 +260,7 @@ Obsidium is a modified version of an upstream project; the original sources stay
 
 - GitHub Actions checks and installer builds for Windows, Apple Silicon macOS, and Ubuntu 24.
 - One-line install and uninstall scripts for macOS, Ubuntu, and Windows that leave user data untouched.
-- Scheduled upstream sync and a fix for the blank startup window.
+- Scheduled reports on upstream core changes and a fix for the blank startup window.
 
 Build instructions are in [DEVELOPMENT.md](DEVELOPMENT.md) (Russian) and [application README](obsidium-app/README.md); architecture notes live in [knowledge base](knowledge%20base).
 

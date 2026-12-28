@@ -1,5 +1,5 @@
 // @vitest-environment happy-dom
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { EditorSelection, EditorState } from '@codemirror/state';
 import { foldCode, foldable, foldedRanges } from '@codemirror/language';
 import { EditorView } from '@codemirror/view';
@@ -123,6 +123,57 @@ describe('blockFoldExtension inline markers', () => {
     expect(seen).toEqual({ from: 5, to: source.length });
     document.querySelector<HTMLElement>('.q-block-fold')!.click();
     expect(foldedRanges(view.state).size).toBe(0);
+    view.destroy();
+  });
+
+  it('updates visible heading, callout and code markers while scrolling and folding', async () => {
+    const source = '# One\n\nbody\n\n> [!note]- Title\n> content\n\n```js\ncode\n```\n\n# Last\n\ntail';
+    const view = mount(source);
+    const positions = [0, source.indexOf('> [!note]'), source.indexOf('```js'), source.indexOf('# Last')];
+    let visible = 0;
+    vi.spyOn(view.scrollDOM, 'getBoundingClientRect').mockReturnValue({ top: 0, bottom: 20 } as DOMRect);
+    vi.spyOn(view, 'lineBlockAt').mockImplementation((pos) => ({ top: pos === positions[visible] ? 10 : 100 } as ReturnType<EditorView['lineBlockAt']>));
+    const scroll = async () => {
+      view.scrollDOM.dispatchEvent(new Event('scroll'));
+      await new Promise((resolve) => requestAnimationFrame(resolve));
+    };
+    for (visible = 0; visible < positions.length; visible += 1) {
+      await scroll();
+      const markers = document.querySelectorAll<HTMLElement>('.q-block-fold');
+      expect(markers).toHaveLength(1);
+      expect(Number(markers[0]!.dataset.blockFrom)).toBe(positions[visible]);
+      markers[0]!.click();
+      view.dispatch({ selection: EditorSelection.cursor(positions[visible]!) });
+      await scroll();
+      expect(document.querySelector<HTMLElement>('.q-block-fold')!.dataset.folded).toBe('true');
+      document.querySelector<HTMLElement>('.q-block-fold')!.click();
+    }
+    view.destroy();
+  });
+
+  it('measures only candidates in visible ranges, once each', async () => {
+    const source = Array.from({ length: 200 }, (_, index) => `# Heading ${index}\n\nbody`).join('\n\n');
+    const view = mount(source);
+    const first = source.indexOf('# Heading 80\n');
+    const second = source.indexOf('# Heading 81\n');
+    const end = source.indexOf('# Heading 82\n');
+    vi.spyOn(view, 'visibleRanges', 'get').mockReturnValue([{ from: first, to: end - 1 }]);
+    vi.spyOn(view.scrollDOM, 'getBoundingClientRect').mockReturnValue({ top: 0, bottom: 20 } as DOMRect);
+    const measure = vi.spyOn(view, 'lineBlockAt').mockReturnValue({ top: 10 } as ReturnType<EditorView['lineBlockAt']>);
+    view.scrollDOM.dispatchEvent(new Event('scroll'));
+    await new Promise((resolve) => requestAnimationFrame(resolve));
+    expect(measure.mock.calls.map(([pos]) => pos)).toEqual([first, second]);
+    expect(document.querySelectorAll('.q-block-fold')).toHaveLength(2);
+    view.destroy();
+  });
+
+  it('does not show a nested heading hidden by a folded section', async () => {
+    const source = '# One\n\nbody\n\n## Nested\n\ncontent\n\n# Next\n\ntail';
+    const view = mount(source);
+    document.querySelector<HTMLElement>('.q-block-fold')!.click();
+    await new Promise((resolve) => requestAnimationFrame(resolve));
+    const nested = source.indexOf('## Nested');
+    expect([...document.querySelectorAll<HTMLElement>('.q-block-fold')].map((marker) => Number(marker.dataset.blockFrom))).not.toContain(nested);
     view.destroy();
   });
 
