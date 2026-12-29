@@ -268,7 +268,17 @@ fn search_context(core: &Core, arguments: &Value) -> Result<Value, String> {
     let mut graph_used = false;
     let mut adamic_adar_used = false;
     if depth > 0 {
-        if let Ok(graph) = core.search.graph_snapshot(&workspace) {
+        let graph = match folder.as_deref() {
+            Some(folder) if seeds.is_empty() && mode != Mode::Deep => {
+                let include = |path: &Path| in_folder(&vault.relative(path), folder);
+                core.search.with_metadata(&workspace, |open, connection| {
+                    GraphSnapshot::load_sources(connection, &open.root, Some(&include))
+                        .map(std::sync::Arc::new)
+                })
+            }
+            _ => core.search.graph_snapshot(&workspace),
+        };
+        if let Ok(graph) = graph {
             if !text_order.is_empty() || !seeds.is_empty() {
                 expand_graph(
                     &graph,
@@ -1308,6 +1318,51 @@ mod tests {
         let mut found = paths(&both);
         found.sort();
         assert_eq!(found, ["Заметки/Бета.md", "Проекты/Альфа.md"]);
+        let _ = core.shutdown();
+    }
+
+    #[test]
+    fn folder_graph_keeps_incoming_structural_and_nested_links_without_polluting_full_graph() {
+        let (_directory, core, _root) = fixture(&[
+            ("Docs/Start.md", "needle [[Child]]"),
+            ("Docs/Child.md", "child"),
+            ("Docs/Sub/Back.md", "[[Start]]"),
+            ("Docs/Parent.md", "---\nparent: Start\n---\nparent"),
+            ("DocsExtra/Outside.md", "external [[Docs/Start]]"),
+            ("DocsExtra/Child.md", "outside"),
+        ]);
+        let args = json!({"query":"needle","folder":"Docs","graphDepth":1,"limit":10});
+        let scoped = call(&core, "search_context", &args).unwrap();
+        let found = paths(&scoped);
+        for expected in [
+            "Docs/Start.md",
+            "Docs/Child.md",
+            "Docs/Sub/Back.md",
+            "Docs/Parent.md",
+        ] {
+            assert!(found.iter().any(|path| path == expected), "{scoped}");
+        }
+        assert_eq!(found.len(), 4);
+        let full = call(
+            &core,
+            "search_context",
+            &json!({"query":"needle","graphDepth":1,"limit":10}),
+        )
+        .unwrap();
+        assert!(
+            paths(&full).contains(&"DocsExtra/Outside.md".to_owned()),
+            "{full}"
+        );
+        let seeded = call(
+            &core,
+            "search_context",
+            &json!({"query":"unmatched","folder":"Docs","seedNotes":["DocsExtra/Outside.md"]}),
+        )
+        .unwrap();
+        assert!(
+            paths(&seeded).contains(&"Docs/Start.md".to_owned()),
+            "{seeded}"
+        );
         let _ = core.shutdown();
     }
 

@@ -41,6 +41,19 @@ pub fn for_each_typed_link<'a, D>(
     connection: &Connection,
     root: &Path,
     documents: D,
+    visit: impl FnMut(&str, &str, &str),
+) -> Result<(), SearchError>
+where
+    D: IntoIterator<Item = (&'a str, &'a str, &'a str)>,
+{
+    for_each_source_link(connection, root, documents, None, visit)
+}
+
+pub(crate) fn for_each_source_link<'a, D>(
+    connection: &Connection,
+    root: &Path,
+    documents: D,
+    source_paths: Option<&str>,
     mut visit: impl FnMut(&str, &str, &str),
 ) -> Result<(), SearchError>
 where
@@ -53,9 +66,13 @@ where
         by_title.entry(title_key).or_default().push(path);
     }
 
-    let mut statement = connection
-        .prepare("SELECT source_path, target_key, target_kind, link_type FROM wiki_links")?;
-    let rows = statement.query_map([], |row| {
+    let mut statement = connection.prepare(if source_paths.is_some() {
+        "SELECT source_path, target_key, target_kind, link_type FROM wiki_links
+         WHERE source_path IN (SELECT value FROM json_each(?1))"
+    } else {
+        "SELECT source_path, target_key, target_kind, link_type FROM wiki_links"
+    })?;
+    let rows = statement.query_map(rusqlite::params_from_iter(source_paths), |row| {
         Ok((
             row.get::<_, String>(0)?,
             row.get::<_, String>(1)?,
