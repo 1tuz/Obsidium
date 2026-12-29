@@ -35,5 +35,7 @@ cross-platform packaging and updater manifest generation are moved fully into th
 
 ## macOS architecture
 
+The macOS workflow builds the CLI once for the target before invoking Tauri. Its frontend hook skips the default host CLI build because the runner is Intel. Pass the binary path before `-verify_arch arm64` so Xcode 16 treats it as an input file.
+
 The macOS package targets `aarch64-apple-darwin` on `macos-15-intel` for Apple Silicon (M-series). Linux
 packages target `x86_64-unknown-linux-gnu` on `ubuntu-24.04` and produce `.deb` installers.

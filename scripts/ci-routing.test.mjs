@@ -312,7 +312,7 @@ test('release builds all platforms before the single publish job', () => {
   assert.match(release, /platform: Windows[\s\S]*platform: Linux/u);
   const mac = readFileSync('.github/workflows/build-macos-app.yml', 'utf8');
   assert.match(release, /macos-build:[\s\S]*needs: preflight[\s\S]*uses: \.\/\.github\/workflows\/build-macos-app\.yml[\s\S]*commit: \$\{\{ github\.sha \}\}/u);
-  assert.match(mac, /--target aarch64-apple-darwin[\s\S]*lipo -verify_arch arm64[\s\S]*codesign --verify --deep --strict[\s\S]*tar -czf \.artifacts\/Obsidium\.app\.tar\.gz/u);
+  assert.match(mac, /--target aarch64-apple-darwin[\s\S]*lipo "\$executable" -verify_arch arm64[\s\S]*codesign --verify --deep --strict[\s\S]*tar -czf \.artifacts\/Obsidium\.app\.tar\.gz/u);
   assert.match(release, /needs: macos-build[\s\S]*name: Obsidium-macOS-arm64[\s\S]*signer sign[\s\S]*collect macos[\s\S]*name: release-macOS/u);
   assert.match(release, /minisign -Vm[\s\S]*gh release create[\s\S]*--verify-tag --draft[\s\S]*gh release upload/u);
   assert.doesNotMatch(release, /releases\/assets\/|prepare-signed-macos/u);
