@@ -62,9 +62,19 @@ fn search(core: &Core, args: &mut Args, options: &Options, workspace: &str) -> C
         args.take_list("--seeds")?.map(|notes| json!(notes)),
     );
     let deep = args.take_flag("--deep");
-    let hybrid = args.take_flag("--hybrid");
+    let first = args.take_flag("--hybrid-first");
+    let hybrid = args.take_flag("--hybrid") || first;
     let neighbors = args.take_flag("--neighbors");
     let reindex = args.take_flag("--reindex");
+    if first
+        && (reindex
+            || arguments.get("seedNotes").is_some()
+            || arguments.get("graphDepth").is_some())
+    {
+        return Err(Failure::usage(
+            "--hybrid-first несовместим с --reindex, --seeds и --graph-depth",
+        ));
+    }
     if (deep && hybrid) || (!hybrid && (neighbors || reindex)) {
         return Err(Failure::usage(
             "--hybrid несовместим с --deep; --neighbors и --reindex требуют --hybrid",
@@ -89,10 +99,24 @@ fn search(core: &Core, args: &mut Args, options: &Options, workspace: &str) -> C
     }
     if query.trim().is_empty() {
         return Err(Failure::usage(
-            "использование: obsidium context search \"запрос\" [--folder F] [--tags a,b] [--limit N] [--max-chars N] [--graph-depth N] [--deep | --hybrid [--neighbors] [--reindex]]",
+            "использование: obsidium context search \"запрос\" [--folder F] [--tags a,b] [--limit N] [--max-chars N] [--graph-depth N] [--deep | --hybrid [--neighbors] [--reindex] | --hybrid-first [--neighbors]]",
         ));
     }
     arguments["query"] = json!(query);
+    if first
+        && core
+            .search
+            .prepare(workspace)
+            .is_ok_and(|status| status.updating && status.indexed_documents == 0)
+    {
+        let mut early = arguments.clone();
+        early["workspace"] = json!(workspace);
+        early["graphDepth"] = json!(0);
+        let value = call(core, "search_context", early, None)?;
+        if has_hybrid_hit(&value) {
+            return emit(&value, options);
+        }
+    }
     let value = call(core, "search_context", arguments, Some(workspace))?;
     emit(&value, options)
 }
@@ -134,4 +158,21 @@ fn hybrid_stdin_query_is_bounded_utf8() {
     );
     assert!(stdin_query(&[0xff][..]).is_err());
     assert!(stdin_query(&[0; 8193][..]).is_err());
+}
+
+fn has_hybrid_hit(value: &serde_json::Value) -> bool {
+    value["results"]
+        .as_array()
+        .is_some_and(|hits| hits.iter().any(|hit| hit["signals"]["hybrid"] == true))
+}
+
+#[test]
+fn early_response_requires_a_verified_hybrid_result() {
+    assert!(!has_hybrid_hit(&json!({"results":[] })));
+    assert!(!has_hybrid_hit(
+        &json!({"results":[{"signals":{"text":1}}],"hybridFallback":"stale"})
+    ));
+    assert!(has_hybrid_hit(
+        &json!({"results":[{"signals":{"hybrid":true}}]})
+    ));
 }
