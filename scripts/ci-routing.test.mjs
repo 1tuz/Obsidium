@@ -294,6 +294,16 @@ test('nightly runs the full agent surface smoke test', () => {
   assert.match(nightly, /node scripts\/agent-smoke\.mjs --full/u);
 });
 
+test('the owner merge builds the exact merged commit without release credentials', () => {
+  const ci = readFileSync(join(REPO, '.github/workflows/ci.yml'), 'utf8');
+  const mac = readFileSync(join(REPO, '.github/workflows/build-macos-app.yml'), 'utf8');
+  assert.match(ci, /gh pr merge[\s\S]*mergeCommit\.oid[\s\S]*merged_sha=\$sha/u);
+  assert.match(ci, /needs: auto-merge[\s\S]*uses: \.\/\.github\/workflows\/build-macos-app\.yml[\s\S]*needs\.auto-merge\.outputs\.merged_sha/u);
+  assert.match(mac, /workflow_call:[\s\S]*inputs\.commit \|\| github\.sha/u);
+  assert.doesNotMatch(mac, /secrets\.|gh release/u);
+  assert.match(mac, /hdiutil verify[\s\S]*upload-artifact/u);
+});
+
 test('release builds all platforms before the single publish job', () => {
   const release = readFileSync('.github/workflows/release.yml', 'utf8');
   assert.match(release, /tags:\s*\[['"]v\*['"]\]/u);

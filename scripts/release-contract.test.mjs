@@ -3,69 +3,56 @@ import { mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'nod
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
-import { collectPlatformAssets, createUpdaterManifest, versionFromTag } from './release-contract.mjs';
+import { collectPlatformAssets, createUpdaterManifest, validateNextTag, validateVersions, versionFromTag } from './release-contract.mjs';
 
-test('release tags accept only stable semantic versions', () => {
-  assert.equal(versionFromTag('v0.3.7'), '0.3.7');
-  assert.throws(() => versionFromTag('0.3.7'));
-  assert.throws(() => versionFromTag('v0.3.7-rc.1'));
+test('public tags map to technical semver and reject malformed versions', () => {
+  for (const [tag, technical] of [['v0.50', '0.50.0'], ['v0.99', '0.99.0'], ['v1.00', '1.0.0'], ['v1.01', '1.1.0']]) {
+    assert.equal(versionFromTag(tag), technical);
+  }
+  for (const tag of ['0.50', 'v0.5', 'v0.050', 'v0.50.0', 'v01.00', 'v0.50-rc']) assert.throws(() => versionFromTag(tag));
 });
 
-test('collects exact platform installers and updater signatures', () => {
-  const root = mkdtempSync(join(tmpdir(), 'obsidium-release-test-'));
-  const source = join(root, 'bundle');
-  const destination = join(root, 'assets');
-  mkdirSync(source);
-  for (const name of ['Obsidium_0.3.7_x64-setup.exe', 'Obsidium_0.3.7_x64-setup.exe.sig']) {
-    writeFileSync(join(source, name), 'signed');
-  }
-  try {
-    assert.deepEqual(collectPlatformAssets('windows', '0.3.7', source, destination).sort(), [
-      'Obsidium_0.3.7_x64-setup.exe', 'Obsidium_0.3.7_x64-setup.exe.sig',
-    ]);
-    assert.equal(readFileSync(join(destination, 'Obsidium_0.3.7_x64-setup.exe.sig'), 'utf8'), 'signed');
-  } finally {
-    rmSync(root, { recursive: true, force: true });
-  }
+test('only the next public release is accepted', () => {
+  for (const [previous, next] of [['v0.5.49', 'v0.61'], ['v0.61', 'v0.62'], ['v0.99', 'v1.00'], ['v1.00', 'v1.01']]) validateNextTag(next, previous);
+  for (const [previous, next] of [['v0.5.49', 'v0.50'], ['v0.5.49', 'v0.62'], ['v0.50', 'v0.50'], ['v0.50', 'v0.52'], ['v0.99', 'v1.01'], ['v0.5.48', 'v0.50']]) assert.throws(() => validateNextTag(next, previous));
 });
 
-test('renames macOS updater outputs to the versioned manifest names', () => {
-  const root = mkdtempSync(join(tmpdir(), 'obsidium-macos-release-test-'));
-  const source = join(root, 'bundle');
-  const destination = join(root, 'assets');
-  mkdirSync(source);
-  for (const name of ['Obsidium_0.3.7_aarch64.dmg', 'Obsidium.app.tar.gz', 'Obsidium.app.tar.gz.sig']) {
-    writeFileSync(join(source, name), 'signed');
-  }
+test('version validation checks all technical package versions', () => {
+  const root = mkdtempSync(join(tmpdir(), 'obsidium-version-'));
   try {
-    assert.deepEqual(collectPlatformAssets('macos', '0.3.7', source, destination).sort(), [
-      'Obsidium_0.3.7_aarch64.app.tar.gz',
-      'Obsidium_0.3.7_aarch64.app.tar.gz.sig',
-      'Obsidium_0.3.7_aarch64.dmg',
-    ]);
-    assert.equal(readFileSync(join(destination, 'Obsidium_0.3.7_aarch64.app.tar.gz'), 'utf8'), 'signed');
-    assert.equal(readFileSync(join(destination, 'Obsidium_0.3.7_aarch64.app.tar.gz.sig'), 'utf8'), 'signed');
-  } finally {
-    rmSync(root, { recursive: true, force: true });
-  }
+    const app = join(root, 'obsidium-app');
+    const tauri = join(app, 'src-tauri');
+    mkdirSync(tauri, { recursive: true });
+    mkdirSync(join(app, 'core'));
+    writeFileSync(join(app, 'package.json'), JSON.stringify({ version: '1.0.0' }));
+    writeFileSync(join(app, 'package-lock.json'), JSON.stringify({ version: '1.0.0', packages: { '': { version: '1.0.0' } } }));
+    writeFileSync(join(tauri, 'tauri.conf.json'), JSON.stringify({ version: '1.0.0' }));
+    writeFileSync(join(tauri, 'Cargo.toml'), '[package]\nversion = "1.0.0"\n');
+    writeFileSync(join(app, 'core/Cargo.toml'), '[package]\nversion = "1.0.0"\n');
+    writeFileSync(join(tauri, 'Cargo.lock'), 'name = "obsidium-app"\nversion = "1.0.0"\nname = "obsidium-core"\nversion = "1.0.0"\n');
+    assert.equal(validateVersions(root, 'v1.00'), '1.0.0');
+    assert.throws(() => validateVersions(root, 'v1.01'));
+  } finally { rmSync(root, { recursive: true, force: true }); }
 });
 
-test('updater manifest includes the three signed platform targets and compatibility aliases', () => {
-  const root = mkdtempSync(join(tmpdir(), 'obsidium-manifest-test-'));
-  const names = [
-    'Obsidium_0.3.7_amd64.deb.sig',
-    'Obsidium_0.3.7_aarch64.app.tar.gz.sig',
-    'Obsidium_0.3.7_x64-setup.exe.sig',
-  ];
+test('collects signed technical bundles under public asset names', () => {
+  const root = mkdtempSync(join(tmpdir(), 'obsidium-assets-'));
   try {
-    for (const name of names) writeFileSync(join(root, name), 'signature');
-    const manifest = createUpdaterManifest('v0.3.7', '1tuz/Obsidium', root, '2026-10-09T00:00:00.000Z');
-    assert.equal(manifest.version, '0.3.7');
-    assert.equal(manifest.platforms['darwin-aarch64'].url,
-      'https://github.com/1tuz/Obsidium/releases/download/v0.3.7/Obsidium_0.3.7_aarch64.app.tar.gz');
+    const source = join(root, 'source');
+    const destination = join(root, 'assets');
+    mkdirSync(source);
+    for (const name of ['Obsidium_1.0.0_x64-setup.exe', 'Obsidium_1.0.0_x64-setup.exe.sig', 'Obsidium_1.0.0_amd64.deb', 'Obsidium_1.0.0_amd64.deb.sig', 'Obsidium_1.00_aarch64.dmg', 'Obsidium.app.tar.gz', 'Obsidium.app.tar.gz.sig']) writeFileSync(join(source, name), 'signed');
+    assert.deepEqual(collectPlatformAssets('windows', '1.00', source, destination), ['Obsidium_1.00_x64-setup.exe', 'Obsidium_1.00_x64-setup.exe.sig']);
+    assert.deepEqual(collectPlatformAssets('linux', '1.00', source, destination), ['Obsidium_1.00_amd64.deb', 'Obsidium_1.00_amd64.deb.sig']);
+    assert.deepEqual(collectPlatformAssets('macos', '1.00', source, destination), ['Obsidium_1.00_aarch64.dmg', 'Obsidium_1.00_aarch64.app.tar.gz', 'Obsidium_1.00_aarch64.app.tar.gz.sig']);
+    assert.equal(readFileSync(join(destination, 'Obsidium_1.00_amd64.deb.sig'), 'utf8'), 'signed');
+    const manifest = createUpdaterManifest('v1.00', '1tuz/Obsidium', destination, '2026-10-09T00:00:00.000Z');
+    assert.equal(manifest.version, '1.0.0');
+    assert.equal(manifest.platforms['darwin-aarch64'].url, 'https://github.com/1tuz/Obsidium/releases/download/v1.00/Obsidium_1.00_aarch64.app.tar.gz');
     assert.deepEqual(manifest.platforms['linux-x86_64-deb'], manifest.platforms['linux-x86_64']);
     assert.deepEqual(manifest.platforms['windows-x86_64-nsis'], manifest.platforms['windows-x86_64']);
-  } finally {
-    rmSync(root, { recursive: true, force: true });
-  }
+    writeFileSync(join(source, 'Obsidium_1.0.0_amd64.deb.sig'), '');
+    assert.throws(() => collectPlatformAssets('linux', '1.00', source, destination), /Empty signature/);
+    assert.throws(() => collectPlatformAssets('linux', '1.0.0', source, destination));
+  } finally { rmSync(root, { recursive: true, force: true }); }
 });

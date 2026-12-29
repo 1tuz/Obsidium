@@ -5,6 +5,7 @@ import { Switch } from '../../Common/Switch';
 import { t } from '../../../i18n';
 import type { AppConfig } from '../../../modules/settings';
 import { checkForUpdate, installUpdate, UPDATES_UNAVAILABLE } from '../../../modules/updates';
+import { displayVersion } from '../../../modules/updates/displayVersion';
 import { TextButton } from '../../Common/TextButton';
 import { Row } from '../Row';
 import { Section } from '../Section';
@@ -25,8 +26,8 @@ function updateDescription(check: UpdateCheck): string {
     case 'idle': return t('settings.system.updatesIdle');
     case 'checking': return t('settings.system.updatesChecking');
     case 'latest': return t('settings.system.updatesLatest');
-    case 'available': return t('settings.system.updatesAvailable', { version: check.version });
-    case 'installing': return t('settings.system.updatesInstalling', { version: check.version });
+    case 'available': return t('settings.system.updatesAvailable', { version: displayVersion(check.version) });
+    case 'installing': return t('settings.system.updatesInstalling', { version: displayVersion(check.version) });
     case 'failed':
       return check.message === UPDATES_UNAVAILABLE
         ? t('settings.system.updatesUnavailable')
@@ -155,7 +156,7 @@ export function SystemSection({ config, onChange }: {
 
       <Section title={t('settings.system.about')}>
         <Row label={t('settings.system.version')} description={t('settings.system.versionHint')}>
-          <span className="q-settings-version">{version}</span>
+          <span className="q-settings-version">{displayVersion(version)}</span>
         </Row>
       </Section>
     </>
