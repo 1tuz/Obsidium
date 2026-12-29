@@ -52,7 +52,7 @@ jobs:
         working-directory: obsidium-app
         env:
           APPLE_SIGNING_IDENTITY: '-'
-        run: npm run tauri -- build --bundles app --target aarch64-apple-darwin --features updater --config '{"bundle":{"createUpdaterArtifacts":false,"macOS":{"signingIdentity":"-"}}}'
+        run: npm run tauri -- build --bundles app --target aarch64-apple-darwin --features updater --config '{"build":{"beforeBuildCommand":"npm run icons:sync && npm run build"},"bundle":{"createUpdaterArtifacts":false,"macOS":{"signingIdentity":"-"}}}'
 
       - name: Package app bundle
         run: |
@@ -64,7 +64,7 @@ jobs:
           test "$(plutil -extract CFBundleIdentifier raw "$app/Contents/Info.plist")" = com.obsidium.app
           for executable in "$app/Contents/MacOS/"{Obsidium,obsidium-cli}; do
             test -x "$executable"
-            lipo -verify_arch arm64 "$executable"
+            lipo "$executable" -verify_arch arm64
           done
           codesign --force --sign - "$app/Contents/MacOS/obsidium-cli"
           codesign --force --sign - "$app"
