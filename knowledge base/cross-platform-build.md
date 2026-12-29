@@ -14,7 +14,7 @@ not run in CI. Tagged releases use `release.yml` to build all three platform pac
 or pull request. It checks patch whitespace with `git diff --check`; it does not lint or validate
 documentation content. Branch filters exclude tag pushes.
 
-The release app and its CLI are signed locally with the pinned srelens Dev Codesign identity. The private key stays in the signing keychain. The macOS runner checks the signed source tree, identifier, designated requirement and certificate fingerprint, creates a DMG and signs the update archive. This local identity does not provide Apple notarization. See [[release-and-updates]].
+GitHub Actions cross-compiles the Apple Silicon app and CLI, verifies both architectures and the ad hoc signature, then packages the DMG and archive. A separate Linux job signs the archive with the Tauri updater key. No local signing Mac is required. The app is not notarized. See [[release-and-updates]].
 
 `.github/workflows/release.yml` builds the three targets on `v*` tags and publishes a GitHub Release
 only after all platform packages, signatures, and `latest.json` pass validation. The scheduled
@@ -35,5 +35,5 @@ cross-platform packaging and updater manifest generation are moved fully into th
 
 ## macOS architecture
 
-The macOS package targets `aarch64-apple-darwin` on `macos-15` for Apple Silicon (M-series). Linux
+The macOS package targets `aarch64-apple-darwin` on `macos-15-intel` for Apple Silicon (M-series). Linux
 packages target `x86_64-unknown-linux-gnu` on `ubuntu-24.04` and produce `.deb` installers.

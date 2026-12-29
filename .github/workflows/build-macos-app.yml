@@ -18,7 +18,7 @@ concurrency:
 jobs:
   build:
     name: Build Obsidium for Apple Silicon
-    runs-on: macos-15
+    runs-on: macos-15-intel
     steps:
       - uses: actions/checkout@v7
         with:
@@ -52,7 +52,7 @@ jobs:
         working-directory: obsidium-app
         env:
           APPLE_SIGNING_IDENTITY: '-'
-        run: npm run tauri -- build --bundles app --target aarch64-apple-darwin --features updater --config '{"bundle":{"createUpdaterArtifacts":false}}'
+        run: npm run tauri -- build --bundles app --target aarch64-apple-darwin --features updater --config '{"bundle":{"createUpdaterArtifacts":false,"macOS":{"signingIdentity":"-"}}}'
 
       - name: Package app bundle
         run: |
@@ -61,8 +61,17 @@ jobs:
           test -x "$app/Contents/MacOS/obsidium-cli"
           plutil -replace CFBundleShortVersionString -string "$version" "$app/Contents/Info.plist"
           plutil -replace ObsidiumSourceTree -string "$(git rev-parse HEAD:obsidium-app)" "$app/Contents/Info.plist"
+          test "$(plutil -extract CFBundleIdentifier raw "$app/Contents/Info.plist")" = com.obsidium.app
+          for executable in "$app/Contents/MacOS/"{Obsidium,obsidium-cli}; do
+            test -x "$executable"
+            lipo -verify_arch arm64 "$executable"
+          done
+          codesign --force --sign - "$app/Contents/MacOS/obsidium-cli"
           codesign --force --sign - "$app"
           codesign --verify --deep --strict "$app"
+          test "$(plutil -extract CFBundleShortVersionString raw "$app/Contents/Info.plist")" = "$version"
+          test "$(plutil -extract ObsidiumSourceTree raw "$app/Contents/Info.plist")" = "$(git rev-parse HEAD:obsidium-app)"
+          COPYFILE_DISABLE=1 tar -czf .artifacts/Obsidium.app.tar.gz -C "$(dirname "$app")" Obsidium.app
           mkdir -p .artifacts/image
           ditto "$app" .artifacts/image/Obsidium.app
           ln -s /Applications .artifacts/image/Applications
@@ -76,7 +85,9 @@ jobs:
       - uses: actions/upload-artifact@v7
         with:
           name: Obsidium-macOS-arm64
-          path: .artifacts/Obsidium_*.dmg*
+          path: |
+            .artifacts/Obsidium_*.dmg*
+            .artifacts/Obsidium.app.tar.gz
           if-no-files-found: error
           include-hidden-files: true
           retention-days: 3

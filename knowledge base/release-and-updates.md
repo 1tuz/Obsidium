@@ -62,19 +62,12 @@ https://github.com/1tuz/Obsidium/releases/latest/download/latest.json
 
 ## Публикация релиза
 
-После слияния в main подготовьте macOS на Apple Silicon с ключом srelens Dev Codesign в Keychain. В чистой рабочей копии с установленными зависимостями выполните из корня проекта следующие команды. HEAD должен совпадать с проверенным commit в fork/main.
+После слияния в main сверяйте версию, историю и изменения по инструкции ниже. Тег на проверенном коммите запускает выпуск всех платформ. Вручную готовить архив приложения и черновик не нужно.
 
-```bash
-version="$(node scripts/public-version.mjs)" || exit 1
-git fetch fork main --tags
-test "$(git rev-parse HEAD)" = "$(git rev-parse fork/main)" || exit 1
-node scripts/validate-release.mjs "v$version" "$(gh api repos/1tuz/Obsidium/releases/latest --jq .tag_name)" || exit 1
-scripts/prepare-signed-macos.sh || exit 1
-gh release create "v$version" ".artifacts/Obsidium_${version}_aarch64.app.tar.gz" --repo 1tuz/Obsidium --target "$(git rev-parse HEAD)" --draft --title "Obsidium $version" --generate-notes || exit 1
-git tag "v$version" && git push fork "refs/tags/v$version"
-```
+GitHub Actions собирает приложение и CLI для Apple Silicon из того же коммита, проверяет архитектуру, версию Finder, идентификатор приложения, дерево исходников и подпись ad hoc. Архив обновления и DMG содержат одну и ту же сборку. Подпись ad hoc не удостоверяет разработчика и не заменяет нотариальное заверение Apple. При смене подписи macOS может повторно запросить разрешения.
 
-Для тега v* GitHub проверяет версии, ancestry, подпись, отпечаток вложенных исполняемых файлов, идентификатор приложения и подписанный идентификатор дерева obsidium-app. Затем собирает DMG, Windows NSIS и Linux deb, подписывает пакеты обновления, проверяет minisign и latest.json. После сверки загруженных файлов публикует черновик. Для повтора после временной ошибки выберите тот же тег в Release all platforms. Опубликованный релиз защищён от перезаписи. Ключ подписи приложения в GitHub не передаётся.
+Отдельное задание на Linux подписывает архив обновления ключом Tauri из GitHub Actions. Сборка macOS не получает секретов. Перед публикацией GitHub проверяет подписи обновлений всех платформ, latest.json и контрольные суммы загруженных файлов. Если черновика для тега нет, workflow создаёт его. Для повтора после временной ошибки выберите тот же тег в Release all platforms. Опубликованный релиз защищён от перезаписи.
+
 
 ### Проверка полноты релизного коммита
 
