@@ -292,6 +292,8 @@ jobs:
 
   auto-merge:
     name: Merge owner changes after checks
+    outputs:
+      merged_sha: ${{ steps.merge.outputs.merged_sha }}
     needs: [route, quality, performance]
     if: >-
       success() &&
@@ -302,6 +304,7 @@ jobs:
       pull-requests: write
     steps:
       - name: Open or merge the owner's pull request
+        id: merge
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
@@ -315,6 +318,9 @@ jobs:
             pr_number="$(gh pr list --repo "$GH_REPO" --head "$BRANCH_NAME" --base main --state open --json number --jq '.[0].number')"
           fi
           if gh pr merge "$pr_number" --repo "$GH_REPO" --merge; then
+            sha="$(gh pr view "$pr_number" --repo "$GH_REPO" --json mergeCommit --jq '.mergeCommit.oid')"
+            [[ "$sha" =~ ^[0-9a-f]{40}$ ]]
+            echo "merged_sha=$sha" >> "$GITHUB_OUTPUT"
             exit 0
           fi
           if gh pr update-branch "$pr_number" --repo "$GH_REPO"; then
@@ -323,3 +329,10 @@ jobs:
           fi
           echo "::error::Neither the merge nor the branch update succeeded for pull request ${pr_number}." >&2
           exit 1
+
+  macos-artifact:
+    needs: auto-merge
+    if: needs.auto-merge.outputs.merged_sha != ''
+    uses: ./.github/workflows/build-macos-app.yml
+    with:
+      commit: ${{ needs.auto-merge.outputs.merged_sha }}

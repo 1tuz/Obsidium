@@ -260,7 +260,8 @@ jobs:
             import { readFileSync, readdirSync } from "node:fs";
             const files = readdirSync(".artifacts/release-assets");
             const manifest = JSON.parse(readFileSync(".artifacts/release-assets/latest.json", "utf8"));
-            assert.equal(manifest.version, process.env.RELEASE_TAG.slice(1));
+            const { versionFromTag } = await import('./scripts/release-contract.mjs');
+            assert.equal(manifest.version, versionFromTag(process.env.RELEASE_TAG));
             for (const platform of ["linux-x86_64", "darwin-aarch64", "windows-x86_64"]) {
               assert.ok(manifest.platforms[platform].signature);
               assert.ok(files.some((file) => manifest.platforms[platform].url.endsWith("/" + file)));

@@ -2,6 +2,11 @@ name: Build macOS app artifact
 
 on:
   workflow_dispatch:
+  workflow_call:
+    inputs:
+      commit:
+        type: string
+        required: true
 
 permissions:
   contents: read
@@ -17,7 +22,9 @@ jobs:
     steps:
       - uses: actions/checkout@v7
         with:
+          ref: ${{ inputs.commit || github.sha }}
           submodules: recursive
+          persist-credentials: false
 
       - uses: actions/setup-node@v7
         with:
@@ -31,7 +38,7 @@ jobs:
 
       - uses: Swatinem/rust-cache@v2
         with:
-          workspaces: obsidium-app/src-tauri -> target
+          workspaces: obsidium-app/src-tauri -> ../../.artifacts/cargo-release
 
       - name: Install frontend dependencies
         working-directory: obsidium-app
@@ -45,20 +52,31 @@ jobs:
         working-directory: obsidium-app
         env:
           APPLE_SIGNING_IDENTITY: '-'
-          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
-          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
-        run: npm run tauri -- build --bundles app --target aarch64-apple-darwin --features updater
+        run: npm run tauri -- build --bundles app --target aarch64-apple-darwin --features updater --config '{"bundle":{"createUpdaterArtifacts":false}}'
 
       - name: Package app bundle
         run: |
-          mkdir -p .artifacts
-          ditto -c -k --keepParent obsidium-app/src-tauri/target/aarch64-apple-darwin/release/bundle/macos/Obsidium.app .artifacts/Obsidium.app.zip
-          shasum -a 256 .artifacts/Obsidium.app.zip > .artifacts/Obsidium.app.zip.sha256
+          version="$(node scripts/public-version.mjs)"
+          app=obsidium-app/src-tauri/target/aarch64-apple-darwin/release/bundle/macos/Obsidium.app
+          test -x "$app/Contents/MacOS/obsidium-cli"
+          plutil -replace CFBundleShortVersionString -string "$version" "$app/Contents/Info.plist"
+          plutil -replace ObsidiumSourceTree -string "$(git rev-parse HEAD:obsidium-app)" "$app/Contents/Info.plist"
+          codesign --force --sign - "$app"
+          codesign --verify --deep --strict "$app"
+          mkdir -p .artifacts/image
+          ditto "$app" .artifacts/image/Obsidium.app
+          ln -s /Applications .artifacts/image/Applications
+          cd .artifacts
+          dmg="Obsidium_${version}_aarch64.dmg"
+          hdiutil create -quiet -volname Obsidium -srcfolder image -format UDZO "$dmg"
+          hdiutil verify "$dmg"
+          shasum -a 256 "$dmg" > "$dmg.sha256"
+          echo "Obsidium $version · $(git rev-parse HEAD) · ad-hoc macOS build" >> "$GITHUB_STEP_SUMMARY"
 
       - uses: actions/upload-artifact@v7
         with:
           name: Obsidium-macOS-arm64
-          path: .artifacts/Obsidium.app.zip*
+          path: .artifacts/Obsidium_*.dmg*
           if-no-files-found: error
           include-hidden-files: true
           retention-days: 3

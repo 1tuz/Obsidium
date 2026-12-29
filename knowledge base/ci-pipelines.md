@@ -17,7 +17,7 @@
 | `ci.yml` | push в любую ветку кроме `main`, `workflow_dispatch` | Роутинг по изменённым файлам, статический анализ, `tsc`, связанные тесты, `cargo test` изменённых крейтов, бенчмарки ядра с порогом регрессии, автомерж ветки владельца |
 | `nightly-tests.yml` | Расписание `23:00 UTC`, `workflow_dispatch` | Полный `npm test`, сборка фронта, `cargo test --workspace`, тесты установщиков, бюджет производительности, компиляция под macOS и Windows |
 | `release.yml` | push тега `v*`, `workflow_dispatch` (только существующий тег) | Preflight-проверки, сборка Windows/macOS/Ubuntu, подпись обновлений, публикация релиза |
-| `build-macos-app.yml` | `workflow_dispatch` | Быстрый артефакт `.app` для проверки без релиза |
+| `build-macos-app.yml` | После успешного автослияния в CI или вручную | Проверочный DMG для Apple Silicon с подписью ad hoc и SHA-256 |
 | `sync-upstream.yml` | Расписание `06:23 UTC`, `workflow_dispatch` | Сверка ядра Aquilum, сводка и полные списки изменений для ручного переноса ([[upstream-sync]]) |
 
 Дублирующих конвейеров нет: `release.yml` не повторяет проверки `ci.yml`, он делает только то, чего

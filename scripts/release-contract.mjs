@@ -1,10 +1,25 @@
 import { readFileSync, readdirSync, copyFileSync, mkdirSync, writeFileSync } from 'node:fs';
 import { join, basename } from 'node:path';
 
+function publicVersion(tag) {
+  const match = /^v(0|[1-9]\d*)\.(\d{2})$/u.exec(tag);
+  if (!match) throw new Error(`Release tag must use vMAJOR.NN: ${tag}`);
+  return { major: BigInt(match[1]), minor: Number(match[2]) };
+}
+
 export function versionFromTag(tag) {
-  const match = /^v(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$/u.exec(tag);
-  if (!match) throw new Error(`Release tag must use vMAJOR.MINOR.PATCH: ${tag}`);
-  return match.slice(1).join('.');
+  const { major, minor } = publicVersion(tag);
+  return `${major}.${minor}.0`;
+}
+
+export function validateNextTag(tag, previousTag) {
+  const next = publicVersion(tag);
+  const previous = previousTag === 'v0.5.49' ? { major: 0n, minor: 60 } : publicVersion(previousTag);
+  const major = previous.minor === 99 ? previous.major + 1n : previous.major;
+  const minor = previous.minor === 99 ? 0 : previous.minor + 1;
+  if (next.major !== major || next.minor !== minor) {
+    throw new Error(`${tag} is not the next release after ${previousTag}`);
+  }
 }
 
 export function validateVersions(root, tag) {
@@ -55,11 +70,13 @@ function one(files, pattern, label) {
 }
 
 export function collectPlatformAssets(platform, version, source, destination) {
+  const technical = versionFromTag(`v${version}`);
+  const escaped = (value) => value.replaceAll('.', '\\.');
   const files = filesBelow(source);
   const names = {
-    windows: [[new RegExp(`^Obsidium_${version}_x64-setup\\.exe$`, 'u'), 'Windows installer'], [new RegExp(`^Obsidium_${version}_x64-setup\\.exe\\.sig$`, 'u'), 'Windows signature']],
-    macos: [[new RegExp(`^Obsidium_${version}_aarch64\\.dmg$`, 'u'), 'macOS DMG'], [/^Obsidium\.app\.tar\.gz$/u, 'macOS updater archive', `Obsidium_${version}_aarch64.app.tar.gz`], [/^Obsidium\.app\.tar\.gz\.sig$/u, 'macOS updater signature', `Obsidium_${version}_aarch64.app.tar.gz.sig`]],
-    linux: [[new RegExp(`^Obsidium_${version}_amd64\\.deb$`, 'u'), 'Linux installer'], [new RegExp(`^Obsidium_${version}_amd64\\.deb\\.sig$`, 'u'), 'Linux signature']],
+    windows: [[new RegExp(`^Obsidium_${escaped(technical)}_x64-setup\\.exe$`, 'u'), 'Windows installer', `Obsidium_${version}_x64-setup.exe`], [new RegExp(`^Obsidium_${escaped(technical)}_x64-setup\\.exe\\.sig$`, 'u'), 'Windows signature', `Obsidium_${version}_x64-setup.exe.sig`]],
+    macos: [[new RegExp(`^Obsidium_${escaped(version)}_aarch64\\.dmg$`, 'u'), 'macOS DMG'], [/^Obsidium\.app\.tar\.gz$/u, 'macOS updater archive', `Obsidium_${version}_aarch64.app.tar.gz`], [/^Obsidium\.app\.tar\.gz\.sig$/u, 'macOS updater signature', `Obsidium_${version}_aarch64.app.tar.gz.sig`]],
+    linux: [[new RegExp(`^Obsidium_${escaped(technical)}_amd64\\.deb$`, 'u'), 'Linux installer', `Obsidium_${version}_amd64.deb`], [new RegExp(`^Obsidium_${escaped(technical)}_amd64\\.deb\\.sig$`, 'u'), 'Linux signature', `Obsidium_${version}_amd64.deb.sig`]],
   }[platform];
   if (!names) throw new Error(`Unsupported release platform: ${platform}`);
   const selected = names.map(([pattern, label]) => one(files, pattern, label));
@@ -75,10 +92,11 @@ export function collectPlatformAssets(platform, version, source, destination) {
 
 export function createUpdaterManifest(tag, repository, assets, publishedAt = new Date().toISOString()) {
   const version = versionFromTag(tag);
+  const publicNumber = tag.slice(1);
   const platformAssets = {
-    'linux-x86_64': [`Obsidium_${version}_amd64.deb`, `Obsidium_${version}_amd64.deb.sig`],
-    'darwin-aarch64': [`Obsidium_${version}_aarch64.app.tar.gz`, `Obsidium_${version}_aarch64.app.tar.gz.sig`],
-    'windows-x86_64': [`Obsidium_${version}_x64-setup.exe`, `Obsidium_${version}_x64-setup.exe.sig`],
+    'linux-x86_64': [`Obsidium_${publicNumber}_amd64.deb`, `Obsidium_${publicNumber}_amd64.deb.sig`],
+    'darwin-aarch64': [`Obsidium_${publicNumber}_aarch64.app.tar.gz`, `Obsidium_${publicNumber}_aarch64.app.tar.gz.sig`],
+    'windows-x86_64': [`Obsidium_${publicNumber}_x64-setup.exe`, `Obsidium_${publicNumber}_x64-setup.exe.sig`],
   };
   const platforms = {};
   for (const [key, [asset, signature]] of Object.entries(platformAssets)) {

@@ -59,6 +59,8 @@ workflow:
   - 'scripts/test-ci-routing.rb'
   - 'scripts/check-workflow-yaml.rb'
 release_contract:
+  - 'scripts/public-version.mjs'
+  - 'scripts/prepare-signed-macos.sh'
   - 'scripts/release-contract.mjs'
   - 'scripts/release-contract.test.mjs'
   - 'scripts/prepare-release-assets.mjs'

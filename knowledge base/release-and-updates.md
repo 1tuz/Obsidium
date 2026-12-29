@@ -46,7 +46,7 @@ Node.js нужен только GitHub Actions для сборки. Пользо
 | Репозиторий | Доступ | Содержимое |
 |-------------|--------|------------|
 | [1tuz/Obsidium](https://github.com/1tuz/Obsidium) | **public fork** | исходники, Actions, установщики и `latest.json` |
-| [Freaction/Aquilum](https://github.com/Freaction/Aquilum) | **upstream** | исходный проект; ежедневная синхронизация в fork `main` |
+| [Freaction/Aquilum](https://github.com/Freaction/Aquilum) | **upstream** | исходный проект; ежедневная сверка изменений ядра |
 
 Updater смотрит сюда:
 
@@ -54,12 +54,18 @@ Updater смотрит сюда:
 https://github.com/1tuz/Obsidium/releases/latest/download/latest.json
 ```
 
+## Номер и сборка после слияния
+
+С версии 0.61 публичный номер содержит одну точку и две цифры после неё. За 0.61 идёт 0.62, за 0.99 следует 1.00, затем 1.01. Переход с опубликованной v0.5.49 разрешён только на v0.61. Тег, имена пакетов, версия Finder и интерфейс используют короткий номер. npm, Cargo, Tauri и поле version в latest.json требуют SemVer. Там 0.61 записывается как 0.61.0, а 1.01 как 1.1.0. Нулевой patch не увеличивается. Скрипт `node scripts/public-version.mjs` проверяет согласованность манифестов и печатает публичный номер.
+
+После автоматического слияния CI передаёт SHA созданного коммита в `build-macos-app.yml`. При обновлении отставшей ветки сборка ждёт фактического слияния. Такой вызов не зависит от того, создаст ли GitHub событие push при записи ботом. В артефактах CI хранится проверочный DMG для Apple Silicon с подписью ad hoc и контрольной суммой. Этот пакет не публикуется через автообновление. Релиз требует штатного сертификата и проверки всех платформ.
+
 ## Публикация релиза
 
 После слияния в main подготовьте macOS на Apple Silicon с ключом srelens Dev Codesign в Keychain. В чистой рабочей копии с установленными зависимостями выполните из корня проекта следующие команды. HEAD должен совпадать с проверенным commit в fork/main.
 
 ```bash
-version="$(node -p "require('./obsidium-app/package.json').version")"
+version="$(node scripts/public-version.mjs)" || exit 1
 git fetch fork main --tags
 test "$(git rev-parse HEAD)" = "$(git rev-parse fork/main)" || exit 1
 node scripts/validate-release.mjs "v$version" "$(gh api repos/1tuz/Obsidium/releases/latest --jq .tag_name)" || exit 1
@@ -72,7 +78,7 @@ git tag "v$version" && git push fork "refs/tags/v$version"
 
 ### Проверка полноты релизного коммита
 
-Перед созданием `vX.Y.Z` выясни последний опубликованный release tag именно в fork `1tuz/Obsidium`.
+Перед созданием `vX.YY` выясни последний опубликованный release tag именно в fork `1tuz/Obsidium`.
 Новый тег должен быть его потомком: иначе GitHub соберёт старую историю и может потерять уже
 выпущенные изменения. Убедись, что нужные для релиза коммиты и правки входят в историю и diff
 нового тега, а версии в `package.json`, `package-lock.json`, `src-tauri/Cargo.toml`, `Cargo.lock` и
