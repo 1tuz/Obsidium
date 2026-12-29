@@ -22,12 +22,30 @@ struct CandidateScore {
 
 impl GraphSnapshot {
     pub fn load(connection: &Connection, root: &Path) -> Result<Self, SearchError> {
+        Self::load_sources(connection, root, None)
+    }
+
+    pub(crate) fn load_sources(
+        connection: &Connection,
+        root: &Path,
+        include: Option<&dyn Fn(&Path) -> bool>,
+    ) -> Result<Self, SearchError> {
         let documents = wiki::read_documents(connection)?;
+        let sources = include
+            .map(|matches| {
+                let paths = documents
+                    .iter()
+                    .map(|doc| doc.path.as_str())
+                    .filter(|path| matches(Path::new(path)))
+                    .collect::<Vec<_>>();
+                serde_json::to_string(&paths).map_err(SearchError::task)
+            })
+            .transpose()?;
         let mut neighbours = HashMap::<String, HashSet<String>>::new();
         let mut outgoing = HashMap::<String, HashSet<String>>::new();
         let mut paths = HashMap::<String, String>::new();
         let mut links = HashMap::<(String, String), BTreeSet<&'static str>>::new();
-        wiki::for_each_typed_link(
+        wiki::edges::for_each_source_link(
             connection,
             root,
             documents.iter().map(|document| {
@@ -37,6 +55,7 @@ impl GraphSnapshot {
                     document.title_key.as_str(),
                 )
             }),
+            sources.as_deref(),
             |source, target, link_type| {
                 let source_path = source;
                 let target_path = target;
@@ -71,7 +90,14 @@ impl GraphSnapshot {
                 outgoing.entry(source).or_default().insert(target);
             },
         )?;
-        append_structural(connection, root, &documents, &mut links, &mut paths)?;
+        append_structural(
+            connection,
+            root,
+            &documents,
+            sources.as_deref(),
+            &mut links,
+            &mut paths,
+        )?;
         Ok(Self {
             neighbours,
             outgoing,
@@ -208,6 +234,7 @@ fn append_structural(
     connection: &Connection,
     root: &Path,
     documents: &[wiki::edges::WikiDocument],
+    sources: Option<&str>,
     links: &mut HashMap<(String, String), BTreeSet<&'static str>>,
     paths: &mut HashMap<String, String>,
 ) -> Result<(), SearchError> {
@@ -224,11 +251,13 @@ fn append_structural(
             .push(&document.path);
     }
     let declared = crate::search::graph::timeline::relation_fields(connection)?;
-    let mut statement = connection.prepare(
+    let mut statement = connection.prepare(if sources.is_some() {
         "SELECT path, key_lower, text, items FROM note_fields
-         ORDER BY path, ordinal",
-    )?;
-    let rows = statement.query_map([], |row| {
+         WHERE path IN (SELECT value FROM json_each(?1)) ORDER BY path, ordinal"
+    } else {
+        "SELECT path, key_lower, text, items FROM note_fields ORDER BY path, ordinal"
+    })?;
+    let rows = statement.query_map(rusqlite::params_from_iter(sources), |row| {
         Ok((
             row.get::<_, String>(0)?,
             row.get::<_, String>(1)?,
