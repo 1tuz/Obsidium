@@ -70,24 +70,21 @@ impl Worker {
         })
     }
 
-    fn send(&mut self, data: &[u8]) -> Result<Reply, String> {
+    fn send(&mut self, data: &[u8], timeout: Duration) -> Result<Reply, String> {
         self.input
             .write_all(data)
             .and_then(|_| self.input.flush())
             .map_err(|_| "unavailable")?;
-        self.output
-            .recv_timeout(Duration::from_millis(2300))
-            .map_err(|e| {
-                match e {
-                    mpsc::RecvTimeoutError::Timeout => "timeout",
-                    mpsc::RecvTimeoutError::Disconnected => "unavailable",
-                }
-                .into()
-            })
+        self.output.recv_timeout(timeout).map_err(|e| {
+            match e {
+                mpsc::RecvTimeoutError::Timeout => "timeout",
+                mpsc::RecvTimeoutError::Disconnected => "unavailable",
+            }
+            .into()
+        })
     }
 
     fn close(mut self) {
-        // EOF asks the worker to stop its model before exiting.
         drop(self.input);
         thread::spawn(move || {
             for _ in 0..50 {
@@ -109,10 +106,13 @@ pub(super) fn request(dir: &Path, args: serde_json::Value) -> Result<Vec<HybridH
     }
     data.push(b'\n');
     let mut slot = WORKER.try_lock().map_err(|_| "busy")?;
-    if slot.is_none() {
+    let timeout = if slot.is_none() {
         *slot = Some(Worker::start(dir)?);
-    }
-    match slot.as_mut().ok_or("unavailable")?.send(&data) {
+        Duration::from_secs(5)
+    } else {
+        Duration::from_millis(2300)
+    };
+    match slot.as_mut().ok_or("unavailable")?.send(&data, timeout) {
         Ok(Reply::Hits { hits }) => Ok(hits),
         Ok(Reply::Error { error }) => Err(match error.as_str() {
             "invalid_request" | "not_allowed" | "stale" | "indexing" | "index_failed" => error,
